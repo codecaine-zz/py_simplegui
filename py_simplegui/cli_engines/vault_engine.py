@@ -200,10 +200,12 @@ def encrypt_item(req: dict[str, Any]) -> dict[str, Any]:
     is_dir = src_path.is_dir()
     if is_dir:
         buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tf:
+        with tarfile.open(fileobj=buf, mode="w", dereference=False) as tf:
             tf.add(str(src_path), arcname=src_path.name)
         raw_payload = buf.getvalue()
     else:
+        if src_path.stat().st_size > 512 * 1024 * 1024:
+            raise VaultError("TOO_LARGE", "Source file exceeds 512 MiB vault limit.")
         raw_payload = src_path.read_bytes()
 
     meta_envelope = json.dumps({"name": src_path.name, "isDir": is_dir}).encode("utf-8")
@@ -231,8 +233,10 @@ def encrypt_item(req: dict[str, Any]) -> dict[str, Any]:
         target_name = unique_name(f"Encrypted file 1{EXTENSION}", lambda candidate: (out_dir / candidate).exists())
     else:
         target_name = unique_name(f"{src_path.name}{EXTENSION}", lambda candidate: (out_dir / candidate).exists())
+    from ..filemanager.fm_core import atomic_write_bytes
+
     dest_path = out_dir / target_name
-    dest_path.write_bytes(hdr + iv + tag + ct)
+    atomic_write_bytes(str(dest_path), hdr + iv + tag + ct, mode=0o600)
     return {
         "sourcePath": str(src_path),
         "outputPath": str(dest_path),
@@ -243,9 +247,13 @@ def encrypt_item(req: dict[str, Any]) -> dict[str, Any]:
 
 
 def decrypt_file(req: dict[str, Any]) -> dict[str, Any]:
+    from ..filemanager.fm_core import atomic_write_bytes
+
     src_path = Path(str(req["path"])).expanduser().resolve()
     if not src_path.is_file():
         raise VaultError("NOT_FOUND", f"Encrypted file not found: {src_path}")
+    if src_path.stat().st_size > 512 * 1024 * 1024 + 65536:
+        raise VaultError("TOO_LARGE", "Encrypted file exceeds maximum supported size.")
     password = str(req["password"])
     raw = src_path.read_bytes()
     if len(raw) < HEADER_SIZE + 12 + TAG_SIZE:
@@ -272,19 +280,24 @@ def decrypt_file(req: dict[str, Any]) -> dict[str, Any]:
     if len(pt) < 4:
         raise VaultError("WRONG_OR_DAMAGED", WRONG_OR_DAMAGED)
     meta_len = struct.unpack("!I", pt[:4])[0]
-    if len(pt) < 4 + meta_len:
+    if meta_len > 65536 or len(pt) < 4 + meta_len:
         raise VaultError("WRONG_OR_DAMAGED", WRONG_OR_DAMAGED)
     meta = json.loads(pt[4 : 4 + meta_len].decode("utf-8"))
     payload = pt[4 + meta_len :]
 
     out_dir = Path(str(req["outDir"])).expanduser().resolve() if req.get("outDir") else src_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
-    orig_name = Path(str(meta.get("name") or src_path.stem)).name or "decrypted_item"
+    raw_meta_name = str(meta.get("name") or src_path.stem).replace("\\", "/").replace("\0", "")
+    orig_name = Path(os.path.basename(raw_meta_name)).name
+    if not orig_name or orig_name in (".", ".."):
+        orig_name = "decrypted_item"
     is_dir = bool(meta.get("isDir"))
 
     if is_dir:
         target_name = unique_name(orig_name, lambda c: (out_dir / c).exists())
-        dest_root = out_dir / target_name
+        dest_root = (out_dir / target_name).resolve()
+        if not dest_root.is_relative_to(out_dir):
+            raise VaultError("BAD_PATH", "Invalid vault destination path.")
         temp_extract = out_dir / f".extract_{secrets.token_hex(6)}"
         temp_extract.mkdir(parents=True, exist_ok=True)
         try:
@@ -300,6 +313,8 @@ def decrypt_file(req: dict[str, Any]) -> dict[str, Any]:
         return {"sourcePath": str(src_path), "outputPath": str(dest_root), "isDir": True}
 
     out_name = unique_name(orig_name, lambda c: (out_dir / c).exists())
-    dest_file = out_dir / out_name
-    dest_file.write_bytes(payload)
+    dest_file = (out_dir / out_name).resolve()
+    if not dest_file.is_relative_to(out_dir):
+        raise VaultError("BAD_PATH", "Invalid vault output path.")
+    atomic_write_bytes(str(dest_file), payload, mode=0o600)
     return {"sourcePath": str(src_path), "outputPath": str(dest_file), "bytesWritten": len(payload), "isDir": False}

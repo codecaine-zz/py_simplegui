@@ -7,6 +7,7 @@ from __future__ import annotations
 import gzip
 import os
 import posixpath
+import secrets
 import shutil
 import stat
 import tarfile
@@ -15,7 +16,7 @@ import zipfile
 from typing import Any, Optional
 
 from .fm_core import FmContext, absolute_path, assert_creatable, assert_folder, path_api
-from .fm_paths import FmError, split_name, unique_name, validate_name
+from .fm_paths import FmError, is_same_or_inside, split_name, unique_name, validate_name
 
 DEFAULT_MAX_TOTAL_BYTES = 8 * (1024 ** 3)
 DEFAULT_MAX_ENTRIES = 100_000
@@ -48,7 +49,7 @@ def create_zip(ctx: FmContext, sources_input: Any, name_input: Any = None) -> di
     taken = set(os.listdir(parent))
     final_name = unique_name(f"{base_name}.zip", lambda n: n in taken)
     zip_path = mod.join(parent, final_name)
-    tmp_path = mod.join(parent, f".{final_name}.fm-tmp")
+    tmp_path = mod.join(parent, f".{final_name}.{secrets.token_hex(6)}.fm-tmp")
 
     planned: list[tuple[str, str, bool]] = []
     skipped_links = 0
@@ -57,6 +58,8 @@ def create_zip(ctx: FmContext, sources_input: Any, name_input: Any = None) -> di
         nonlocal skipped_links
         if path in (zip_path, tmp_path):
             return
+        if len(planned) > 65_535:
+            raise FmError("TOO_MANY", "That's too many items for one zip file (the limit is 65,535). Zip them in smaller groups.")
         try:
             st = os.lstat(path)
         except OSError:
@@ -69,6 +72,8 @@ def create_zip(ctx: FmContext, sources_input: Any, name_input: Any = None) -> di
             return
         if stat.S_ISDIR(st.st_mode):
             planned.append((path, zname.rstrip("/") + "/", True))
+            if len(planned) > 65_535:
+                raise FmError("TOO_MANY", "That's too many items for one zip file (the limit is 65,535). Zip them in smaller groups.")
             try:
                 children = sorted(os.listdir(path))
             except OSError:
@@ -83,9 +88,6 @@ def create_zip(ctx: FmContext, sources_input: Any, name_input: Any = None) -> di
 
     for s in sources:
         _walk(s, mod.basename(s), True)
-
-    if len(planned) > 65_535:
-        raise FmError("TOO_MANY", "That's too many items for one zip file (the limit is 65,535). Zip them in smaller groups.")
 
     files = 0
     folders = 0
@@ -133,6 +135,8 @@ def is_extractable_name(name: str) -> bool:
 
 
 def _safe_rel_path(raw: str) -> Optional[str]:
+    if not raw or "\0" in raw:
+        return None
     norm = posixpath.normpath(raw.replace("\\", "/").lstrip("/"))
     if not norm or norm in (".", "..") or norm.startswith("../") or "/../" in norm:
         return None
@@ -158,6 +162,7 @@ def extract_zip(
     dest_dir = mod.join(parent, dest_name)
 
     os.makedirs(dest_dir, exist_ok=False)
+    dest_dir_real = os.path.realpath(dest_dir)
     files = 0
     folders = 0
     skipped = 0
@@ -183,11 +188,16 @@ def extract_zip(
                 target = os.path.join(dest_dir, *rel.split("/"))
                 if info.is_dir():
                     os.makedirs(target, exist_ok=True)
+                    if not is_same_or_inside(os.path.realpath(target), dest_dir_real, ctx.platform):
+                        raise FmError("BAD_ARCHIVE", "Archive entry escapes destination folder.")
                     folders += 1
                 else:
                     if bytes_written + info.file_size > max_total_bytes:
                         raise FmError("TOO_BIG", "That archive expands beyond the safety size limit.")
-                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    parent_dir = os.path.dirname(target)
+                    os.makedirs(parent_dir, exist_ok=True)
+                    if not is_same_or_inside(os.path.realpath(parent_dir), dest_dir_real, ctx.platform):
+                        raise FmError("BAD_ARCHIVE", "Archive entry escapes destination folder.")
                     with zf.open(info, "r") as src, open(target, "wb") as dst:
                         while True:
                             chunk = src.read(65536)
@@ -253,11 +263,16 @@ def extract_archive(ctx: FmContext, archive_input: Any) -> dict[str, Any]:
             files = 1
         else:
             mode = "r:*"
+            dest_dir_real = os.path.realpath(dest_dir)
+            seen = 0
             with tarfile.open(archive, mode) as tf:
-                members = tf.getmembers()
-                if len(members) > DEFAULT_MAX_ENTRIES:
-                    raise FmError("TOO_MANY", "Too many archive entries.")
-                for m in members:
+                while True:
+                    m = tf.next()
+                    if m is None:
+                        break
+                    seen += 1
+                    if seen > DEFAULT_MAX_ENTRIES:
+                        raise FmError("TOO_MANY", "Too many archive entries.")
                     if m.issym() or m.islnk() or not (m.isfile() or m.isdir()):
                         skipped += 1
                         continue
@@ -268,9 +283,14 @@ def extract_archive(ctx: FmContext, archive_input: Any) -> dict[str, Any]:
                     target = os.path.join(dest_dir, *rel.split("/"))
                     if m.isdir():
                         os.makedirs(target, exist_ok=True)
+                        if not is_same_or_inside(os.path.realpath(target), dest_dir_real, ctx.platform):
+                            raise FmError("BAD_ARCHIVE", "Archive entry escapes destination folder.")
                         folders += 1
                     else:
-                        os.makedirs(os.path.dirname(target), exist_ok=True)
+                        parent_dir = os.path.dirname(target)
+                        os.makedirs(parent_dir, exist_ok=True)
+                        if not is_same_or_inside(os.path.realpath(parent_dir), dest_dir_real, ctx.platform):
+                            raise FmError("BAD_ARCHIVE", "Archive entry escapes destination folder.")
                         fobj = tf.extractfile(m)
                         if fobj is None:
                             skipped += 1

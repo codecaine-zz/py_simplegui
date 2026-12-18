@@ -24,7 +24,7 @@ class BrewResult:
 
 def _run_brew(args: list[str]) -> BrewResult:
     try:
-        proc = subprocess.run(["brew", *args], capture_output=True, text=True)
+        proc = subprocess.run(["brew", *args], capture_output=True, text=True, timeout=60)
         return BrewResult(
             stdout=(proc.stdout or "").strip(),
             stderr=(proc.stderr or "").strip(),

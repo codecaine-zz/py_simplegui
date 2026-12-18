@@ -310,7 +310,7 @@ def run_doctor_report() -> None:
     if sys.platform != "win32":
         brew_prefix = ""
         if has_brew:
-            res = subprocess.run(["brew", "--prefix"], capture_output=True, text=True)
+            res = subprocess.run(["brew", "--prefix"], capture_output=True, text=True, timeout=10)
             brew_prefix = res.stdout.strip() or "/opt/homebrew"
         print(
             f"  • Homebrew Status:    {chr(27) + '[32m✔ ' + brew_prefix + chr(27) + '[0m' if has_brew else chr(27) + '[2mNot installed (optional)' + chr(27) + '[0m'}"
@@ -337,7 +337,7 @@ def handle_upgrade_command(sub_args: list[str]) -> int:
         print("  \x1b[2mTip: Pass --yes (-y) to run this upgrade command automatically.\x1b[0m\n")
         return 0
     print("\n\x1b[36m⬇️ Running upgrade...\x1b[0m\n")
-    proc = subprocess.run(cmd, cwd=root)
+    proc = subprocess.run(cmd, cwd=root, timeout=180)
     return int(proc.returncode)
 
 
@@ -351,9 +351,9 @@ def handle_brew_subcommand(sub_args: list[str]) -> int:
         if not brew_bin:
             print("\x1b[31m✖ Homebrew is not installed or not in PATH.\x1b[0m")
             return 0
-        ver = subprocess.run(["brew", "--version"], capture_output=True, text=True).stdout.splitlines()[0]
-        prefix = subprocess.run(["brew", "--prefix"], capture_output=True, text=True).stdout.strip()
-        taps = subprocess.run(["brew", "tap"], capture_output=True, text=True).stdout.strip().replace("\n", ", ")
+        ver = subprocess.run(["brew", "--version"], capture_output=True, text=True, timeout=10).stdout.splitlines()[0]
+        prefix = subprocess.run(["brew", "--prefix"], capture_output=True, text=True, timeout=10).stdout.strip()
+        taps = subprocess.run(["brew", "tap"], capture_output=True, text=True, timeout=10).stdout.strip().replace("\n", ", ")
         print(f"  • Homebrew Version:  {ver}")
         print(f"  • Homebrew Prefix:   {prefix}")
         print(f"  • Active Taps:       {taps or 'None'}\n")
@@ -364,7 +364,7 @@ def handle_brew_subcommand(sub_args: list[str]) -> int:
     if sub == "check":
         brewfile = Path(root) / "Brewfile"
         if brewfile.is_file() and shutil.which("brew"):
-            return int(subprocess.run(["brew", "bundle", "check", "--file", str(brewfile)], cwd=root).returncode)
+            return int(subprocess.run(["brew", "bundle", "check", "--file", str(brewfile)], cwd=root, timeout=60).returncode)
         print("Optional external CLI tools: sqlite3, jq, ripgrep (rg), fd, ffmpeg, imagemagick.")
         return 0
     if sub in ("install-deps", "bundle"):
@@ -373,8 +373,8 @@ def handle_brew_subcommand(sub_args: list[str]) -> int:
             return 1
         brewfile = Path(root) / "Brewfile"
         if brewfile.is_file():
-            return int(subprocess.run(["brew", "bundle", "--file", str(brewfile)], cwd=root).returncode)
-        return int(subprocess.run(["brew", "install", "sqlite", "jq", "ripgrep", "fd", "ffmpeg"]).returncode)
+            return int(subprocess.run(["brew", "bundle", "--file", str(brewfile)], cwd=root, timeout=300).returncode)
+        return int(subprocess.run(["brew", "install", "sqlite", "jq", "ripgrep", "fd", "ffmpeg"], timeout=300).returncode)
     print(f"Unknown brew subcommand: {sub}. Valid: status | doctor | check | install-deps", file=sys.stderr)
     return 1
 

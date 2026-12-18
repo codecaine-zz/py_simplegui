@@ -119,7 +119,11 @@ def main(argv: list[str] | None = None) -> int:
 
         if should_kill:
             sig = signal.SIGKILL if force else signal.SIGTERM
+            self_pid, parent_pid = os.getpid(), os.getppid()
             for m in matching:
+                if m.pid <= 1 or m.pid in (self_pid, parent_pid):
+                    app.println(f"  {Ansi.red('✖')} Refusing to signal protected PID {m.pid}")
+                    continue
                 try:
                     os.kill(m.pid, sig)
                     app.println(
@@ -151,6 +155,9 @@ def main(argv: list[str] | None = None) -> int:
         True,
     )
     if confirm_kill:
+        if match.pid <= 1 or match.pid in (os.getpid(), os.getppid()):
+            app.error(f"Refusing to signal protected PID {match.pid}")
+            return 1
         try:
             os.kill(match.pid, signal.SIGTERM)
             app.println(

@@ -22,8 +22,18 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Optional
 
-from .fm_core import FmContext, absolute_path, assert_creatable, assert_folder, assert_modifiable, path_api
-from .fm_paths import FmError, classify, extension_of, format_size, is_hidden_name
+from .fm_core import (
+    FmContext,
+    absolute_path,
+    assert_creatable,
+    assert_folder,
+    assert_modifiable,
+    assert_readable,
+    atomic_write_bytes,
+    path_api,
+    safe_save_text,
+)
+from .fm_paths import FmError, classify, clean_name, extension_of, format_size, is_hidden_name
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 _CLI_UTILS_CACHE: Optional[dict[str, Any]] = None
@@ -45,9 +55,7 @@ def _code_session_file(ctx: FmContext) -> str:
 
 
 def _op_code_read(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    p = absolute_path(ctx, b.get("path"))
-    if not os.path.isfile(p):
-        raise FmError("NOT_FOUND", "File does not exist.")
+    p = assert_readable(ctx, b.get("path"))
     sz = os.path.getsize(p)
     if sz > 8 * 1024 * 1024:
         raise FmError("TOO_BIG", "Use chunked reading for files larger than 8 MB.")
@@ -58,7 +66,7 @@ def _op_code_read(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_code_chunk(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    p = absolute_path(ctx, b.get("path"))
+    p = assert_readable(ctx, b.get("path"))
     offset = max(0, int(b.get("offset") or 0))
     length = min(2 * 1024 * 1024, max(1024, int(b.get("length") or 262144)))
     with open(p, "rb") as f:
@@ -68,10 +76,8 @@ def _op_code_chunk(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_code_save(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    p = absolute_path(ctx, b.get("path"))
-    assert_modifiable(ctx, p) if os.path.exists(p) else assert_creatable(ctx, os.path.dirname(p))
     text = str(b.get("text") if b.get("text") is not None else "")
-    Path(p).write_text(text, "utf-8")
+    p = safe_save_text(ctx, b.get("path"), text, mode=0o644)
     return {"path": p, "bytes": len(text.encode("utf-8")), "mtimeMs": round(os.path.getmtime(p) * 1000, 2)}
 
 
@@ -106,14 +112,17 @@ def _op_code_search(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     if not q:
         return {"matches": []}
     flags = 0 if b.get("matchCase") else re.IGNORECASE
-    rx = re.compile(q if b.get("regex") else re.escape(q), flags)
+    try:
+        rx = re.compile(q if b.get("regex") else re.escape(q), flags)
+    except re.error as exc:
+        raise FmError("BAD_REGEX", f"Invalid regular expression: {exc}") from exc
     matches = []
     for r, dirs, fnames in os.walk(root):
         dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", ".git")]
         for f in fnames:
             p = os.path.join(r, f)
             try:
-                if os.path.getsize(p) > 1024 * 1024:
+                if os.path.islink(p) or os.path.getsize(p) > 1024 * 1024:
                     continue
                 txt = Path(p).read_text("utf-8")
             except Exception:
@@ -194,7 +203,7 @@ def _op_code_presets_save(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     items = [x for x in items if x.get("id") != pid]
     items.append(saved)
     os.makedirs(ctx.data_dir, exist_ok=True)
-    Path(p).write_text(json.dumps(items, indent=2), "utf-8")
+    atomic_write_bytes(p, json.dumps(items, indent=2).encode("utf-8"), mode=0o600)
     return {"preset": saved, "presets": items}
 
 
@@ -202,7 +211,7 @@ def _op_code_presets_delete(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]
     p, items = _load_presets(ctx, b)
     items = [x for x in items if x.get("id") != b.get("id")]
     os.makedirs(ctx.data_dir, exist_ok=True)
-    Path(p).write_text(json.dumps(items, indent=2), "utf-8")
+    atomic_write_bytes(p, json.dumps(items, indent=2).encode("utf-8"), mode=0o600)
     return {"presets": items}
 
 
@@ -212,7 +221,7 @@ def _op_code_presets_reorder(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any
     by_id = {x["id"]: x for x in items if "id" in x}
     ordered = [by_id[i] for i in ids if i in by_id] + [x for x in items if x.get("id") not in ids]
     os.makedirs(ctx.data_dir, exist_ok=True)
-    Path(p).write_text(json.dumps(ordered, indent=2), "utf-8")
+    atomic_write_bytes(p, json.dumps(ordered, indent=2).encode("utf-8"), mode=0o600)
     return {"presets": ordered}
 
 
@@ -240,7 +249,7 @@ def _op_code_presets_import(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]
     incoming = raw.get("presets") if isinstance(raw, dict) else []
     items.extend(incoming if isinstance(incoming, list) else [])
     os.makedirs(ctx.data_dir, exist_ok=True)
-    Path(p).write_text(json.dumps(items, indent=2), "utf-8")
+    atomic_write_bytes(p, json.dumps(items, indent=2).encode("utf-8"), mode=0o600)
     return {"presets": items}
 
 
@@ -292,6 +301,8 @@ def _analyze_code_stats(root: str) -> dict[str, Any]:
                 continue
             p = os.path.join(r, f)
             try:
+                if os.path.islink(p) or os.path.getsize(p) > 8 * 1024 * 1024:
+                    continue
                 lines = Path(p).read_text("utf-8", errors="replace").splitlines()
             except OSError:
                 continue
@@ -303,7 +314,10 @@ def _analyze_code_stats(root: str) -> dict[str, Any]:
             bkt["blanks"] += blank
             file_rows.append({"path": p, "relPath": os.path.relpath(p, root).replace("\\", "/"), "language": lang, "code": code, "blanks": blank})
             if len(file_rows) >= 3000:
+                dirs[:] = []
                 break
+        if len(file_rows) >= 3000:
+            break
     return {"root": root, "languages": sorted(by_lang.values(), key=lambda x: x["code"], reverse=True), "files": file_rows}
 
 
@@ -336,9 +350,7 @@ def _op_dev_export(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_dev_export_save(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    target = absolute_path(ctx, b.get("path"))
-    assert_creatable(ctx, os.path.dirname(target))
-    Path(target).write_text(json.dumps(b.get("data") or {}, indent=2), "utf-8")
+    target = safe_save_text(ctx, b.get("path"), json.dumps(b.get("data") or {}, indent=2), mode=0o644)
     return {"path": target}
 
 
@@ -407,7 +419,7 @@ def _op_info_hashes(_ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_info_hash(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    p = absolute_path(ctx, b.get("path"))
+    p = assert_readable(ctx, b.get("path"))
     algo = str(b.get("algo") or b.get("algorithm") or "sha256").lower()
     if algo not in ("md5", "sha1", "sha256", "sha512"):
         algo = "sha256"
@@ -435,9 +447,7 @@ def _op_info_compare(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_info_save(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    target = absolute_path(ctx, b.get("path"))
-    assert_creatable(ctx, os.path.dirname(target))
-    Path(target).write_text(json.dumps(b.get("report") or b.get("data") or {}, indent=2), "utf-8")
+    target = safe_save_text(ctx, b.get("path"), json.dumps(b.get("report") or b.get("data") or {}, indent=2), mode=0o644)
     return {"path": target}
 
 
@@ -559,20 +569,38 @@ def _op_studios_close(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     return {"closed": True}
 
 
+def _check_public_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> None:
+    if (
+        ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    ):
+        raise FmError("FORBIDDEN_HOST", "Downloads from private or non-public network addresses are blocked for safety.")
+
+
 def _validate_download_url(ctx: FmContext, raw_url: str) -> str:
     parsed = urllib.parse.urlparse(raw_url.strip())
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise FmError("BAD_URL", "Provide an http:// or https:// download URL.")
     if not ctx.allow_private_downloads:
-        host = parsed.hostname.lower()
-        if host in ("localhost", "127.0.0.1", "::1"):
-            raise FmError("FORBIDDEN_HOST", "Downloads from loopback addresses are blocked for safety.")
+        host = parsed.hostname.lower().strip("[]")
+        if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", "169.254.169.254", "metadata.google.internal"):
+            raise FmError("FORBIDDEN_HOST", "Downloads from loopback or metadata addresses are blocked for safety.")
         try:
-            ip = ipaddress.ip_address(socket.gethostbyname(host))
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-                raise FmError("FORBIDDEN_HOST", "Downloads from private network addresses are blocked for safety.")
-        except OSError:
-            pass
+            _check_public_ip(ipaddress.ip_address(host))
+        except ValueError:
+            try:
+                infos = socket.getaddrinfo(host, None)
+            except OSError as exc:
+                raise FmError("FORBIDDEN_HOST", f"Could not resolve remote host {host!r} safely.") from exc
+            if not infos:
+                raise FmError("FORBIDDEN_HOST", f"Could not resolve remote host {host!r} safely.")
+            for info in infos:
+                addr = info[4][0].split("%", 1)[0]
+                _check_public_ip(ipaddress.ip_address(addr))
     return parsed.geturl()
 
 
@@ -587,8 +615,15 @@ def _op_dl_list(ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:
 
 def _op_dl_probe(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     url = _validate_download_url(ctx, str(b.get("url") or ""))
+
+    class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            _validate_download_url(ctx, newurl)
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
     req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "CodecaineFileManager/1.3"})
-    with urllib.request.urlopen(req, timeout=8) as resp:
+    with opener.open(req, timeout=8) as resp:
         return {
             "url": url,
             "status": resp.status,
@@ -602,8 +637,10 @@ def _op_dl_add(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     url = _validate_download_url(ctx, str(b.get("url") or ""))
     st = _dl_state(ctx)
     dest_dir = absolute_path(ctx, b.get("destDir") or st["settings"]["destDir"])
+    assert_creatable(ctx, dest_dir)
     os.makedirs(dest_dir, exist_ok=True)
-    name = str(b.get("filename") or os.path.basename(urllib.parse.urlparse(url).path) or "download.bin")
+    raw_name = str(b.get("filename") or os.path.basename(urllib.parse.urlparse(url).path) or "download.bin")
+    name = clean_name(os.path.basename(raw_name.replace("\\", "/"))) or "download.bin"
     item = {"id": secrets.token_hex(6), "url": url, "filename": name, "destDir": dest_dir, "state": "queued", "bytesDone": 0, "bytesTotal": None}
     st["items"].insert(0, item)
     return {"item": item}

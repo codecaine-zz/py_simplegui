@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import shlex
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
@@ -117,24 +119,31 @@ def main(argv: list[str] | None = None) -> int:
     body = app.getFlagString("body")
     token = app.getFlagString("token")
     custom_header = app.getFlagString("header")
-    bench_count = app.getFlagInt("bench")
+    bench_count = min(1000, max(0, app.getFlagInt("bench")))
     print_curl = app.getFlagBool("curl")
     json_only = app.getFlagBool("json")
 
+    parsed_u = urllib.parse.urlparse(str(url or "").strip())
+    if parsed_u.scheme.lower() not in ("http", "https") or not parsed_u.hostname:
+        app.error("URL must be an http:// or https:// address")
+        return 1
+
     headers: dict[str, str] = {}
     if token:
-        headers["Authorization"] = f"Bearer {token}"
+        headers["Authorization"] = f"Bearer {token.replace(chr(13), '').replace(chr(10), '')}"
     if method in ("POST", "PUT", "PATCH") and "Content-Type" not in headers:
         headers["Content-Type"] = "application/json"
     if custom_header and ":" in custom_header:
         k, v = custom_header.split(":", 1)
-        if k.strip():
-            headers[k.strip()] = v.strip()
+        clean_k = k.replace("\r", "").replace("\n", "").strip()
+        clean_v = v.replace("\r", "").replace("\n", "").strip()
+        if clean_k:
+            headers[clean_k] = clean_v
 
     if print_curl:
-        h_args = " ".join(f'-H "{k}: {v}"' for k, v in headers.items())
-        d_arg = f"-d '{body}'" if body else ""
-        cmd_parts = [f'curl -X {method} "{url}"']
+        h_args = " ".join(f"-H {shlex.quote(f'{k}: {v}')}" for k, v in headers.items())
+        d_arg = f"-d {shlex.quote(body)}" if body else ""
+        cmd_parts = [f"curl -X {shlex.quote(method)} {shlex.quote(url)}"]
         if h_args:
             cmd_parts.append(h_args)
         if d_arg:

@@ -491,7 +491,43 @@ function norm(o) { if (o === null || o === undefined) return { label: "", value:
 function root(el) { var r = el.closest("[id]"); return r; }
 function emit(el, kind, val) { var r = root(el); if (!r) return; var f = window["on_" + r.id + "_" + kind]; if (typeof f === "function") { try { f(val); } catch (e) {} } }
 function btn(label, cls, fn) { var b = E("button", "sgu-btn " + (cls || ""), label); b.type = "button"; if (fn) on(b, "click", fn); return b; }
-function safeSrc(u) { var s = String(u || "").trim(); if (!s || /^\s*(javascript|vbscript|data:text\/html):/i.test(s)) return ""; return s; }
+function safeSrc(u) {
+    var s = String(u || "").trim();
+    if (!s) return "";
+    if (s[0] === "/" && s[1] !== "/") return s;
+    if (/^(https?:|mailto:|#)/i.test(s)) return s;
+    if (/^data:image\/(png|jpe?g|gif|webp);base64,/i.test(s)) return s;
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+    return "";
+}
+function sanitizeHtmlFragment(html) {
+    var tpl = document.createElement("template");
+    tpl.innerHTML = String(html || "");
+    var walk = function (node) {
+        var children = Array.prototype.slice.call(node.childNodes || []);
+        children.forEach(function (ch) {
+            if (ch.nodeType === 1) {
+                var tag = ch.tagName ? ch.tagName.toUpperCase() : "";
+                if (tag === "SCRIPT" || tag === "IFRAME" || tag === "OBJECT" || tag === "EMBED" || tag === "STYLE" || tag === "LINK" || tag === "META" || tag === "BASE") {
+                    ch.remove();
+                    return;
+                }
+                Array.prototype.slice.call(ch.attributes || []).forEach(function (attr) {
+                    var name = attr.name.toLowerCase();
+                    var val = String(attr.value || "").trim();
+                    if (name.indexOf("on") === 0 || name === "srcdoc") {
+                        ch.removeAttribute(attr.name);
+                    } else if ((name === "href" || name === "src" || name === "xlink:href" || name === "action" || name === "formaction") && /^\s*(javascript|vbscript|data:text\/html|data:image\/svg\+xml)/i.test(val)) {
+                        ch.removeAttribute(attr.name);
+                    }
+                });
+                walk(ch);
+            }
+        });
+    };
+    walk(tpl.content);
+    return tpl.innerHTML;
+}
 function avatar(a, size) { var v = E("span", "sgu-avatar"); v.style.setProperty("--sgu-s", (size || 36) + "px"); v.style.setProperty("--sgu-c", a.color || colorFor(a.name || "")); var src = safeSrc(a.src); if (src) { var im = E("img"); im.src = src; im.alt = a.name || ""; v.appendChild(im); } else v.textContent = initials(a.name || a.label || "?"); if (a.name) v.title = a.name; return v; }
 function initials(n) { var p = String(n).trim().split(/\s+/); return ((p[0] || "?")[0] + (p.length > 1 ? p[p.length - 1][0] : "")).toUpperCase(); }
 function colorFor(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return "hsl(" + (Math.abs(h) % 360) + ",55%,45%)"; }
@@ -675,7 +711,7 @@ R.autocomplete = function (el, c) {
     function out() { return multi ? sel.slice() : (sel[0] !== undefined ? sel[0] : ""); }
     function renderChips() {
         Array.prototype.slice.call(box.querySelectorAll(".sgu-chip,.sgu-more")).forEach(function (n) { n.remove(); });
-        var lim = c.limitTags && !document.activeElement.isSameNode(input) ? c.limitTags : 999;
+        var lim = c.limitTags && !(document.activeElement && document.activeElement.isSameNode(input)) ? c.limitTags : 999;
         if (multi) sel.forEach(function (v, i) { if (i >= lim) return; var ch = E("span", "sgu-chip sgu-sm"); ch.appendChild(E("span", "", labelOf(v))); var d = E("button", "sgu-del", "\u2715"); d.type = "button"; on(d, "mousedown", function (e) { e.preventDefault(); e.stopPropagation(); sel.splice(i, 1); changed(); }); ch.appendChild(d); box.insertBefore(ch, input); });
         if (multi && sel.length > lim) box.insertBefore(E("span", "sgu-more", "+" + (sel.length - lim)), input);
         if (!multi) { if (document.activeElement !== input || !q) input.value = sel.length ? labelOf(sel[0]) : ""; }
@@ -774,7 +810,7 @@ R.signaturePad = function (el, c) {
     return { clear: function () { clear(); emit(el, "change", ""); }, toDataURL: function () { return has ? cv.toDataURL("image/png") : ""; } };
 };
 R.richText = function (el, c) {
-    var wrap = E("div", "sgu-rt"), tb = E("div", "sgu-tb"), ed = E("div", "sgu-ed"); ed.contentEditable = c.readOnly ? "false" : "true"; ed.setAttribute("data-ph", c.placeholder || "Write something..."); ed.innerHTML = c.value || "";
+    var wrap = E("div", "sgu-rt"), tb = E("div", "sgu-tb"), ed = E("div", "sgu-ed"); ed.contentEditable = c.readOnly ? "false" : "true"; ed.setAttribute("data-ph", c.placeholder || "Write something..."); ed.innerHTML = sanitizeHtmlFragment(c.value || "");
     var tools = c.toolbar || ["bold", "italic", "underline", "strike", "|", "h2", "quote", "ul", "ol", "|", "link", "clear", "|", "undo", "redo"];
     var defs = { bold: ["B", "bold"], italic: ["I", "italic"], underline: ["U", "underline"], strike: ["S", "strikeThrough"], ul: ["\u2022", "insertUnorderedList"], ol: ["1.", "insertOrderedList"], h1: ["H1", "formatBlock", "H1"], h2: ["H2", "formatBlock", "H2"], h3: ["H3", "formatBlock", "H3"], quote: ["\u275D", "formatBlock", "BLOCKQUOTE"], clear: ["\u2715", "removeFormat"], undo: ["\u21B6", "undo"], redo: ["\u21B7", "redo"], left: ["\u2B05", "justifyLeft"], center: ["\u2194", "justifyCenter"], right: ["\u27A1", "justifyRight"], code: ["</>", "formatBlock", "PRE"], link: ["\u{1F517}", "link"], hr: ["\u2015", "insertHorizontalRule"] };
     function safeLinkUrl(raw) {
@@ -789,7 +825,7 @@ R.richText = function (el, c) {
     }
     tools.forEach(function (t) { if (t === "|") { tb.appendChild(E("i")); return; } var d = defs[t]; if (!d) return; var b = E("button", "", d[0]); b.type = "button"; b.title = t; if (t === "bold") b.style.fontWeight = "800"; if (t === "italic") b.style.fontStyle = "italic"; if (t === "underline") b.style.textDecoration = "underline"; on(b, "mousedown", function (e) { e.preventDefault(); }); on(b, "click", function () { ed.focus(); if (d[1] === "link") { var selRange = null; try { var s = window.getSelection(); if (s && s.rangeCount > 0) selRange = s.getRangeAt(0).cloneRange(); } catch (e) {} if (window.SimpleDialogClient && typeof window.SimpleDialogClient.fire === "function") { window.SimpleDialogClient.fire({ title: "Insert Link", input: "url", inputValue: "https://", showCancelButton: true }).then(function (res) { var safe = res && res.isConfirmed ? safeLinkUrl(res.value) : ""; if (safe) { ed.focus(); try { if (selRange) { var s2 = window.getSelection(); s2.removeAllRanges(); s2.addRange(selRange); } } catch (e) {} document.execCommand("createLink", false, safe); emit(el, "change", ed.innerHTML); } }); return; } var u = safeLinkUrl(window.prompt("Link URL", "https://")); if (u) document.execCommand("createLink", false, u); } else document.execCommand(d[1], false, d[2] || null); emit(el, "change", ed.innerHTML); }); tb.appendChild(b); });
     if (!c.readOnly) wrap.appendChild(tb); wrap.appendChild(ed); on(ed, "input", function () { emit(el, "change", ed.innerHTML); }); el.appendChild(wrap);
-    return { setValue: function (v) { ed.innerHTML = v || ""; }, getValue: function () { return ed.innerHTML; } };
+    return { setValue: function (v) { ed.innerHTML = sanitizeHtmlFragment(v || ""); }, getValue: function () { return ed.innerHTML; } };
 };
 function getTrustedParentOrigin() {
     try {
@@ -1528,7 +1564,7 @@ R.logViewer = function(el, c) {
       if (lastSlash > 0) {
         var pat = q.slice(1, lastSlash);
         var flags = q.slice(lastSlash + 1);
-        if (/^[gimsuy]*$/.test(flags)) {
+        if (pat.length <= 200 && /^[gimsuy]*$/.test(flags)) {
           try {
             var gFlags = flags.indexOf("g") >= 0 ? flags : flags + "g";
             var testRe = new RegExp(pat, flags.replace(/g/g, ""));

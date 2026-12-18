@@ -7,6 +7,7 @@ from __future__ import annotations
 import datetime as _dt
 import http.server
 import ipaddress
+import itertools
 import json
 import os
 import secrets
@@ -20,8 +21,16 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .fm_core import FmContext, absolute_path, assert_creatable, assert_folder, is_screenshot_mode
-from .fm_paths import FmError
+from .fm_core import (
+    FmContext,
+    absolute_path,
+    assert_creatable,
+    assert_folder,
+    assert_readable,
+    is_screenshot_mode,
+    safe_save_text,
+)
+from .fm_paths import FmError, is_same_or_inside
 
 # ---------------------------------------------------------------------------
 # IP Calculator & Interface Inspection (`ip/*`) — 12 operations
@@ -48,9 +57,10 @@ def _describe_cidr(raw: str) -> dict[str, Any]:
     if net.version == 4:
         out["broadcast"] = str(net.broadcast_address)
         out["usableHosts"] = max(0, net.num_addresses - 2) if net.prefixlen < 31 else net.num_addresses
-        hosts = list(net.hosts())
-        out["firstHost"] = str(hosts[0]) if hosts else str(net.network_address)
-        out["lastHost"] = str(hosts[-1]) if hosts else str(net.broadcast_address)
+        first_h = net.network_address + (1 if net.prefixlen < 31 else 0)
+        last_h = net.broadcast_address - (1 if net.prefixlen < 31 else 0)
+        out["firstHost"] = str(first_h)
+        out["lastHost"] = str(last_h)
     return out
 
 
@@ -120,7 +130,7 @@ def _op_ip_incidr(_ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 def _op_ip_split(_ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     net = ipaddress.ip_network(str(b.get("cidr") or "192.168.1.0/24").strip(), strict=False)
     new_prefix = int(b.get("prefix") or min(net.max_prefixlen, net.prefixlen + 1))
-    subs = [str(s) for s in list(net.subnets(new_prefix=new_prefix))[:256]]
+    subs = [str(s) for s in itertools.islice(net.subnets(new_prefix=new_prefix), 256)]
     return {"parent": str(net), "subnets": subs, "count": len(subs)}
 
 
@@ -175,9 +185,25 @@ def _op_net_tls(_ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 # Live HTTP Server (`serve/*`) — 7 operations
 # ---------------------------------------------------------------------------
 
+_SERVE_LOCK = threading.Lock()
+
+
 class _QuietStaticHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         pass
+
+    def end_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        super().end_headers()
+
+    def translate_path(self, path: str) -> str:
+        resolved = super().translate_path(path)
+        root = os.path.realpath(getattr(self, "directory", None) or os.getcwd())
+        real = os.path.realpath(resolved)
+        if not is_same_or_inside(real, root):
+            return os.path.join(root, "__forbidden_nonexistent__")
+        return resolved
 
 
 class _FastStaticHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
@@ -222,28 +248,34 @@ def _op_serve_start(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     folder = absolute_path(ctx, b.get("folder") or b.get("path") or ctx.home)
     assert_folder(folder, "Serve folder")
     port = int(b.get("port") or 0)
+    if port < 0 or port > 65535:
+        raise FmError("BAD_REQUEST", "Invalid port number.")
     host = "0.0.0.0" if b.get("lan") and b.get("confirmed") else "127.0.0.1"
     if b.get("lan") and ctx.require_serve_lan_confirm and not b.get("confirmed"):
         raise FmError("NEEDS_CONFIRM", "Serving on the local network requires confirmation.")
-    handler = lambda *args, **kwargs: _QuietStaticHandler(*args, directory=folder, **kwargs)
-    httpd = _FastStaticHTTPServer((host, port), handler)
-    actual_port = int(httpd.server_address[1])
-    t = threading.Thread(target=httpd.serve_forever, daemon=True)
-    t.start()
-    sid = f"srv-{secrets.token_hex(4)}"
-    rec = {
-        "id": sid, "folder": folder, "host": host, "port": actual_port,
-        "url": f"http://127.0.0.1:{actual_port}/", "kind": "static",
-        "logs": [f"Serving {folder} on 127.0.0.1:{actual_port}"],
-        "httpd": httpd, "thread": t,
-    }
-    _serve_map(ctx)[sid] = rec
+    with _SERVE_LOCK:
+        if len(_serve_map(ctx)) >= 4:
+            raise FmError("TOO_MANY", "Maximum of 4 live servers are already running.")
+        handler = lambda *args, **kwargs: _QuietStaticHandler(*args, directory=folder, **kwargs)
+        httpd = _FastStaticHTTPServer((host, port), handler)
+        actual_port = int(httpd.server_address[1])
+        t = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t.start()
+        sid = f"srv-{secrets.token_hex(4)}"
+        rec = {
+            "id": sid, "folder": folder, "host": host, "port": actual_port,
+            "url": f"http://127.0.0.1:{actual_port}/", "kind": "static",
+            "logs": [f"Serving {folder} on 127.0.0.1:{actual_port}"],
+            "httpd": httpd, "thread": t,
+        }
+        _serve_map(ctx)[sid] = rec
     ctx.disposers.append(lambda s=sid: _stop_one_server(ctx, s))
     return {"server": {k: v for k, v in rec.items() if k not in ("httpd", "thread")}}
 
 
 def _stop_one_server(ctx: FmContext, sid: str) -> bool:
-    rec = _serve_map(ctx).pop(sid, None)
+    with _SERVE_LOCK:
+        rec = _serve_map(ctx).pop(sid, None)
     if not rec:
         return False
     try:
@@ -276,8 +308,8 @@ NET_IP_SERVE_OPERATIONS = {
     "ip/formats": _op_ip_formats,
     "ip/mask": _op_ip_mask,
     "ip/openurl": lambda _c, b: {"url": str(b.get("url") or "")},
-    "ip/save": lambda c, b: (Path(absolute_path(c, b["path"])).write_text(str(b.get("text") or ""), "utf-8"), {"path": absolute_path(c, b["path"])})[1],
-    "ip/loadlist": lambda c, b: {"lines": Path(absolute_path(c, b["path"])).read_text("utf-8").splitlines()},
+    "ip/save": lambda c, b: {"path": safe_save_text(c, b.get("path"), str(b.get("text") or ""))},
+    "ip/loadlist": lambda c, b: {"lines": Path(assert_readable(c, b.get("path"))).read_text("utf-8").splitlines()},
     "net/presets": lambda _c, _b: {"presets": [{"label": "Localhost HTTP", "host": "127.0.0.1", "port": 80}]},
     "net/probe": _op_net_tcpping,
     "net/scan": lambda _c, b: {"host": b.get("host"), "openPorts": []},
@@ -288,7 +320,7 @@ NET_IP_SERVE_OPERATIONS = {
     "net/tls": _op_net_tls,
     "net/activity": lambda _c, _b: {"activity": []},
     "net/clear": lambda _c, _b: {"cleared": True},
-    "net/save": lambda c, b: (Path(absolute_path(c, b["path"])).write_text(str(b.get("text") or ""), "utf-8"), {"path": absolute_path(c, b["path"])})[1],
+    "net/save": lambda c, b: {"path": safe_save_text(c, b.get("path"), str(b.get("text") or ""))},
     "subdomains/info": lambda _c, _b: {"tools": {"subfinder": {"installed": bool(shutil.which("subfinder")), "path": shutil.which("subfinder"), "hint": "brew install subfinder"}}, "sources": [{"id": "crtsh", "label": "crt.sh", "note": "Public certificate transparency logs"}]},
     "subdomains/start": lambda _c, b: {"id": secrets.token_hex(6), "domain": str(b.get("domain") or ""), "state": "done", "results": []},
     "subdomains/status": lambda _c, _b: {"state": "done", "results": []},

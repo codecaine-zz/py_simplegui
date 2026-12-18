@@ -27,13 +27,14 @@ def _measure_ping(url: str) -> int:
     try:
         req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "py_simplegui/1.0"})
         with urllib.request.urlopen(req, timeout=3.0) as resp:
-            resp.read()
+            resp.read(65536)
         return round((time.perf_counter() - t0) * 1000.0)
     except Exception:
         return -1
 
 
 def _measure_download(app: SimpleCLI, as_json: bool, size_mb: int = 10) -> dict[str, Any]:
+    size_mb = min(50, max(1, int(size_mb)))
     test_url = f"https://speed.cloudflare.com/__down?bytes={size_mb * 1024 * 1024}"
     t0 = time.perf_counter()
     try:
@@ -48,6 +49,8 @@ def _measure_download(app: SimpleCLI, as_json: bool, size_mb: int = 10) -> dict[
                 if not chunk:
                     break
                 received_bytes += len(chunk)
+                if received_bytes > total_bytes:
+                    break
                 if not as_json and sys.stdout.isatty():
                     app.progressBar(received_bytes, total_bytes, "Downloading payload")
 
@@ -64,7 +67,7 @@ def _measure_download(app: SimpleCLI, as_json: bool, size_mb: int = 10) -> dict[
         try:
             req = urllib.request.Request(fallback_url, headers={"User-Agent": "py_simplegui/1.0"})
             with urllib.request.urlopen(req, timeout=10.0) as resp:
-                data = resp.read()
+                data = resp.read(16 * 1024 * 1024)
             duration_sec = max(1e-6, time.perf_counter() - small_start)
             mbps = round((len(data) * 8) / (duration_sec * 1024 * 1024), 2)
             return {

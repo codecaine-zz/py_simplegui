@@ -324,7 +324,7 @@ def _transcribe_single_file(
             if enhance_audio:
                 ff_cmd.extend(["-af", "highpass=f=80,lowpass=f=7600,loudnorm"])
             ff_cmd.append(str(converted_wav))
-            proc = subprocess.run(ff_cmd, capture_output=True, text=True)
+            proc = subprocess.run(ff_cmd, capture_output=True, text=True, timeout=120)
             if proc.returncode == 0 and converted_wav.is_file():
                 input_for_asr = converted_wav
 
@@ -335,7 +335,7 @@ def _transcribe_single_file(
                 cmd.extend(["-m", model])
             if language and language != "auto":
                 cmd.extend(["-l", language])
-            proc = subprocess.run(cmd, capture_output=True, text=True)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
             if proc.returncode != 0:
                 raise RuntimeError(proc.stderr.strip() or f"whisper-cli exited with {proc.returncode}")
             json_file = Path(f"{out_prefix}.json")
@@ -362,7 +362,7 @@ def _transcribe_single_file(
             cmd.extend(["--model", model])
         if language and language != "auto":
             cmd.extend(["--language", language])
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
         if proc.returncode != 0:
             raise RuntimeError(proc.stderr.strip() or f"whisper exited with {proc.returncode}")
         json_out = tmp_root / f"{input_for_asr.stem}.json"

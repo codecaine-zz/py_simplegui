@@ -23,6 +23,10 @@ from ..filemanager.fm_crypto_vault_secrets import aes256_gcm_decrypt, aes256_gcm
 from .types import HttpResponse
 
 
+_STDLIB_MAX_HTTP_BYTES = 16 * 1024 * 1024
+_STDLIB_MAX_DL_BYTES = 512 * 1024 * 1024
+
+
 class Stdlib:
     """Stateless utility library mirroring `bun_rad_studio`'s `stdlib`."""
 
@@ -231,6 +235,9 @@ class Stdlib:
         headers: dict[str, str] | None = None,
         timeout: float = 20.0,
     ) -> HttpResponse:
+        parsed_u = urllib.parse.urlparse(str(url or "").strip())
+        if parsed_u.scheme.lower() not in ("http", "https") or not parsed_u.hostname:
+            raise ValueError("Only http:// and https:// URLs are supported by httpRequest")
         req_headers = dict(headers or {})
         data_bytes: bytes | None = None
         if body is not None and body != "":
@@ -241,11 +248,14 @@ class Stdlib:
                 data_bytes = bytes(body)
             else:
                 data_bytes = str(body).encode("utf-8")
-        req = urllib.request.Request(url, data=data_bytes, headers=req_headers, method=method.upper())
+        req = urllib.request.Request(parsed_u.geturl(), data=data_bytes, headers=req_headers, method=method.upper())
         t0 = time.perf_counter()
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
+                raw_bytes = resp.read(_STDLIB_MAX_HTTP_BYTES + 1)
+                if len(raw_bytes) > _STDLIB_MAX_HTTP_BYTES:
+                    raise ValueError("HTTP response exceeded 16 MiB limit")
+                raw = raw_bytes.decode("utf-8", errors="replace")
                 dur = round((time.perf_counter() - t0) * 1000.0, 2)
                 parsed_data: Any = raw
                 try:
@@ -263,7 +273,7 @@ class Stdlib:
                     duration_ms=dur,
                 )
         except urllib.error.HTTPError as err:
-            raw = err.read().decode("utf-8", errors="replace") if err.fp else str(err)
+            raw = (err.read(_STDLIB_MAX_HTTP_BYTES).decode("utf-8", errors="replace")) if err.fp else str(err)
             dur = round((time.perf_counter() - t0) * 1000.0, 2)
             return HttpResponse(
                 status_code=err.code,
@@ -285,21 +295,35 @@ class Stdlib:
         on_progress: Callable[[int, int], Any] | None = None,
         timeout: float = 30.0,
     ) -> str:
-        dest = Path(dest_path)
+        parsed_u = urllib.parse.urlparse(str(url or "").strip())
+        if parsed_u.scheme.lower() not in ("http", "https") or not parsed_u.hostname:
+            raise ValueError("Only http:// and https:// URLs are supported by downloadFile")
+        dest = Path(dest_path).resolve()
         dest.parent.mkdir(parents=True, exist_ok=True)
-        req = urllib.request.Request(url, headers={"User-Agent": "py_simplegui/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp, open(dest, "wb") as fh:
-            total = int(resp.headers.get("Content-Length") or 0)
-            downloaded = 0
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                fh.write(chunk)
-                downloaded += len(chunk)
-                if on_progress:
-                    on_progress(downloaded, total)
-        return str(dest.resolve())
+        tmp = dest.parent / f".{dest.name}.{secrets.token_hex(6)}.tmp"
+        req = urllib.request.Request(parsed_u.geturl(), headers={"User-Agent": "py_simplegui/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as fh:
+                total = int(resp.headers.get("Content-Length") or 0)
+                downloaded = 0
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    downloaded += len(chunk)
+                    if downloaded > _STDLIB_MAX_DL_BYTES:
+                        raise ValueError("Download exceeded maximum 512 MiB limit")
+                    fh.write(chunk)
+                    if on_progress:
+                        on_progress(downloaded, total)
+            os.replace(tmp, dest)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        return str(dest)
 
     download_file = downloadFile
 

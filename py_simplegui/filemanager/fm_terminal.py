@@ -6,23 +6,32 @@ from __future__ import annotations
 
 import base64
 import errno
-import fcntl
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]
 import hashlib
 import json
 import os
-import pty
+try:
+    import pty
+except ImportError:
+    pty = None  # type: ignore[assignment]
 import select
 import shutil
 import signal
 import socket
 import struct
 import subprocess
-import termios
+try:
+    import termios
+except ImportError:
+    termios = None  # type: ignore[assignment]
 import threading
 import time
 from typing import Any, Callable, Optional
 
-from .fm_core import FmContext
+from .fm_core import FmContext, absolute_path
 
 MAX_TERMINALS = 4
 MAX_INPUT_BYTES = 64 * 1024
@@ -30,7 +39,7 @@ _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
 def terminal_supported(platform: str) -> bool:
-    return platform in ("darwin", "linux", "win32")
+    return platform in ("darwin", "linux") and pty is not None and fcntl is not None and termios is not None
 
 
 def pick_shell(platform: str, env: Optional[dict[str, str]] = None) -> str:
@@ -124,15 +133,24 @@ def ws_read_exact(sock: socket.socket, n: int) -> bytes:
     return bytes(buf)
 
 
-def ws_read_frame(sock: socket.socket) -> tuple[int, bytes]:
+def ws_read_frame(
+    sock: socket.socket,
+    *,
+    max_len: int = MAX_INPUT_BYTES * 2,
+    require_mask: bool = True,
+) -> tuple[int, bytes]:
     b1, b2 = ws_read_exact(sock, 2)
     opcode = b1 & 0x0F
     masked = (b2 & 0x80) != 0
+    if require_mask and not masked:
+        raise ValueError("Client WebSocket frames must be masked.")
     length = b2 & 0x7F
     if length == 126:
         length = struct.unpack("!H", ws_read_exact(sock, 2))[0]
     elif length == 127:
         length = struct.unpack("!Q", ws_read_exact(sock, 8))[0]
+    if length > max_len:
+        raise ValueError(f"WebSocket frame too large ({length} > {max_len}).")
     mask = ws_read_exact(sock, 4) if masked else b""
     payload = ws_read_exact(sock, length) if length else b""
     if masked:
@@ -245,6 +263,7 @@ class TerminalSession:
             self._set_winsize(cols, rows)
 
     def close(self) -> None:
+        proc = getattr(self, "_proc", None)
         with self._lock:
             if self._closed:
                 return
@@ -254,16 +273,22 @@ class TerminalSession:
             except OSError:
                 pass
             try:
-                if self._proc.poll() is None:
-                    os.killpg(os.getpgid(self._proc.pid), signal.SIGHUP)
-                    time.sleep(0.05)
-                    if self._proc.poll() is None:
-                        self._proc.kill()
+                if proc is not None and proc.poll() is None:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGHUP)
             except Exception:
+                pass
+        if proc is not None:
+            try:
+                proc.wait(timeout=0.15)
+            except subprocess.TimeoutExpired:
                 try:
-                    self._proc.kill()
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=1.0)
                 except Exception:
                     pass
+            except Exception:
+                pass
         self._on_close(self)
 
 
@@ -272,11 +297,12 @@ class TerminalHub:
         self._limit = limit
         self._lock = threading.Lock()
         self._sessions: set[TerminalSession] = set()
+        self._pending = 0
 
     @property
     def count(self) -> int:
         with self._lock:
-            return len(self._sessions)
+            return len(self._sessions) + self._pending
 
     def open(
         self,
@@ -293,15 +319,22 @@ class TerminalHub:
         if not os.path.isdir(cwd):
             raise RuntimeError("That isn't a folder.")
         with self._lock:
-            if len(self._sessions) >= self._limit:
+            if len(self._sessions) + self._pending >= self._limit:
                 return None
+            self._pending += 1
 
         def _drop(s: TerminalSession) -> None:
             with self._lock:
                 self._sessions.discard(s)
 
-        sess = TerminalSession(ctx, cwd, cols, rows, on_data, on_exit, _drop)
+        try:
+            sess = TerminalSession(ctx, cwd, cols, rows, on_data, on_exit, _drop)
+        except Exception:
+            with self._lock:
+                self._pending = max(0, self._pending - 1)
+            raise
         with self._lock:
+            self._pending = max(0, self._pending - 1)
             self._sessions.add(sess)
         return sess
 
@@ -375,9 +408,22 @@ def handle_terminal_websocket(
 
     threading.Thread(target=_poll_loop, daemon=True).start()
 
+    cwd_timer_lock = threading.Lock()
+    cwd_timer: Optional[threading.Timer] = None
+
+    def _schedule_cwd_check() -> None:
+        nonlocal cwd_timer
+        with cwd_timer_lock:
+            if cwd_timer is not None:
+                cwd_timer.cancel()
+            t = threading.Timer(0.15, _check_cwd)
+            t.daemon = True
+            cwd_timer = t
+            t.start()
+
     try:
         while alive.is_set():
-            opcode, payload = ws_read_frame(sock)
+            opcode, payload = ws_read_frame(sock, max_len=MAX_INPUT_BYTES * 2, require_mask=True)
             if opcode == 0x8:
                 break
             if opcode == 0x9:
@@ -398,22 +444,31 @@ def handle_terminal_websocket(
                     data = msg["data"]
                     session.write(data)
                     if "\r" in data or "\n" in data:
-                        threading.Timer(0.15, _check_cwd).start()
+                        _schedule_cwd_check()
                 elif mtype == "resize":
                     session.resize(
                         clamp_size(msg.get("cols"), 80, 2, 500),
                         clamp_size(msg.get("rows"), 24, 1, 200),
                     )
                 elif mtype == "chdir" and isinstance(msg.get("path"), str):
-                    target = msg["path"]
+                    raw_target = msg["path"]
+                    if "\n" in raw_target or "\r" in raw_target or "\0" in raw_target:
+                        continue
+                    try:
+                        target = absolute_path(ctx, raw_target)
+                    except Exception:
+                        continue
                     if os.path.isdir(target):
                         escaped = target.replace("'", "'\\''")
                         session.write(f" cd -- '{escaped}'\n")
-                        threading.Timer(0.15, _check_cwd).start()
+                        _schedule_cwd_check()
     except Exception:
         pass
     finally:
         alive.clear()
+        with cwd_timer_lock:
+            if cwd_timer is not None:
+                cwd_timer.cancel()
         session.close()
         try:
             sock.close()

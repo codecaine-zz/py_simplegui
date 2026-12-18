@@ -32,13 +32,17 @@ from .fm_core import (
     assert_creatable,
     assert_folder,
     assert_modifiable,
+    assert_modifiable_target,
     assert_not_into_itself,
+    assert_readable,
+    atomic_write_bytes,
     copy_tree,
     each_item,
     exists,
     lstat_or_null,
     move_tree,
     path_api,
+    safe_save_text,
     same_entry,
 )
 from .fm_jobs import StepSkip
@@ -463,19 +467,36 @@ def bulk_rename(ctx: FmContext, folder_input: Any, names_input: Any, spec: dict[
     assert_creatable(ctx, folder)
     mod = path_api(ctx)
     done = []
-    # Two-phase rename to avoid collisions among swaps
+    # Two-phase rename to avoid collisions among swaps, with rollback on failure
     temps: list[tuple[str, str, str]] = []
-    for r in rows:
-        if r["error"] or not r["changed"]:
-            continue
-        src = mod.join(folder, r["from"])
-        assert_modifiable(ctx, src)
-        tmp = mod.join(folder, f".fm-br-{secrets.token_hex(6)}")
-        os.rename(src, tmp)
-        temps.append((src, tmp, mod.join(folder, r["to"])))
-    for src, tmp, dst in temps:
-        os.rename(tmp, dst)
-        done.append({"from": src, "to": dst})
+    completed: list[tuple[str, str]] = []
+    try:
+        for r in rows:
+            if r["error"] or not r["changed"]:
+                continue
+            src = mod.join(folder, r["from"])
+            assert_modifiable_target(ctx, src)
+            tmp = mod.join(folder, f".fm-br-{secrets.token_hex(6)}")
+            os.rename(src, tmp)
+            temps.append((src, tmp, mod.join(folder, r["to"])))
+        for src, tmp, dst in temps:
+            os.rename(tmp, dst)
+            completed.append((src, dst))
+            done.append({"from": src, "to": dst})
+    except Exception:
+        for src, dst in reversed(completed):
+            try:
+                if os.path.lexists(dst) and not os.path.lexists(src):
+                    os.rename(dst, src)
+            except OSError:
+                pass
+        for src, tmp, _dst in reversed(temps):
+            try:
+                if os.path.lexists(tmp) and not os.path.lexists(src):
+                    os.rename(tmp, src)
+            except OSError:
+                pass
+        raise
     return {"rows": rows, "applied": True, "renamed": done}
 
 
@@ -667,7 +688,7 @@ def _op_openwith_run(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     prog_id = str(b.get("programId") or "")
     if prog_id.startswith("builtin:"):
         return {"opened": first, "program": False, "with": prog_id, "builtin": prog_id[len("builtin:") :]}
-    open_item(ctx, first, True, True)
+    open_item(ctx, first, bool(b.get("confirmProgram")), bool(b.get("confirmMismatch")))
     return {"opened": first, "program": False, "with": prog_id or "System Default"}
 
 
@@ -700,27 +721,36 @@ def _op_perms_apply(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     paths = [absolute_path(ctx, p) for p in (b.get("paths") or [])]
     raw_mode = b.get("mode")
     if isinstance(raw_mode, str):
-        mode = int(raw_mode, 8)
-    elif isinstance(raw_mode, int):
+        try:
+            mode = int(raw_mode, 8)
+        except ValueError as exc:
+            raise FmError("BAD_REQUEST", "Provide a valid permissions mode.") from exc
+    elif isinstance(raw_mode, int) and not isinstance(raw_mode, bool):
         mode = raw_mode
     else:
         raise FmError("BAD_REQUEST", "Provide a valid permissions mode.")
+    if mode < 0 or mode > 0o7777:
+        raise FmError("BAD_REQUEST", "Permissions mode out of range (0000-7777).")
     changed = []
     for p in paths:
-        assert_modifiable(ctx, p)
+        assert_modifiable_target(ctx, p)
         prev = os.lstat(p).st_mode & 0o7777
         os.chmod(p, mode)
         changed.append({"path": p, "before": prev, "after": mode})
-    ctx.state["last_perms_undo"] = changed
+    ctx.state["last_perms_undo"] = changed[-200:]
     return {"applied": len(changed), "changes": changed}
 
 
 def _op_perms_undo(ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:
     prev_list = ctx.state.get("last_perms_undo") or []
+    undone = 0
     for ch in prev_list:
-        if os.path.exists(ch["path"]):
-            os.chmod(ch["path"], ch["before"])
-    return {"undone": len(prev_list)}
+        target = ch.get("path")
+        if target and os.path.lexists(target):
+            assert_modifiable_target(ctx, target)
+            os.chmod(target, int(ch["before"]) & 0o7777)
+            undone += 1
+    return {"undone": undone}
 
 
 def _op_perms_progress(_ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
@@ -756,7 +786,7 @@ def _op_editor_open(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     if bin_name and which(bin_name):
         ctx.launch(bin_name, [p])
     else:
-        open_item(ctx, p, confirm_program=True, confirm_mismatch=True)
+        open_item(ctx, p, confirm_program=bool(b.get("confirmProgram")), confirm_mismatch=bool(b.get("confirmMismatch")))
     return {"opened": p, "editor": ed}
 
 
@@ -786,11 +816,16 @@ def _op_clip_text(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_clip_image(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    p = absolute_path(ctx, b.get("path"))
-    if ctx.platform == "darwin" and os.path.isfile(p):
+    p = assert_readable(ctx, b.get("path"))
+    if ctx.platform == "darwin":
         try:
             subprocess.run(
-                ["osascript", "-e", f'set the clipboard to (read (POSIX file "{p}") as «class PNGf»)'],
+                [
+                    "osascript",
+                    "-e",
+                    "on run argv\nset the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\nend run",
+                    p,
+                ],
                 timeout=3, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             return {"copied": True, "path": p}
@@ -810,11 +845,21 @@ def _op_clip_paste_image(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
         b64 = str(b.get("base64") or "")
     if not b64:
         raise FmError("BAD_REQUEST", "No image data in clipboard.")
-    raw = base64.b64decode(b64)
+    if len(b64) > 44 * 1024 * 1024:
+        raise FmError("TOO_LARGE", "Pasted image exceeds 32 MiB limit.")
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except Exception as exc:
+        raise FmError("BAD_REQUEST", "Invalid image base64 payload.") from exc
+    if len(raw) > 32 * 1024 * 1024:
+        raise FmError("TOO_LARGE", "Pasted image exceeds 32 MiB limit.")
+    raw_name = os.path.basename(str(b.get("name") or "Pasted image.png").replace("\\", "/"))
+    cleaned = _checked_name(ctx, clean_name(raw_name))
     taken = set(os.listdir(dir_path))
-    fname = unique_name(str(b.get("name") or "Pasted image.png"), lambda n: n in taken)
+    fname = unique_name(cleaned, lambda n: n in taken)
     dest = path_api(ctx).join(dir_path, fname)
-    Path(dest).write_bytes(raw)
+    assert_modifiable_target(ctx, dest)
+    atomic_write_bytes(dest, raw, mode=0o644)
     return {"path": dest, "name": fname, "bytes": len(raw)}
 
 
@@ -850,7 +895,7 @@ def _op_folder_inventory(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     by_kind: dict[str, dict[str, int]] = {}
     total_files = 0
     total_bytes = 0
-    for root, _dirs, files in os.walk(folder):
+    for root, dirs, files in os.walk(folder):
         for f in files:
             p = os.path.join(root, f)
             try:
@@ -864,7 +909,10 @@ def _op_folder_inventory(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
             total_files += 1
             total_bytes += sz
             if total_files >= 25_000:
+                dirs[:] = []
                 break
+        if total_files >= 25_000:
+            break
     return {"folder": folder, "totalFiles": total_files, "totalBytes": total_bytes, "byKind": by_kind}
 
 
@@ -905,12 +953,16 @@ def _op_checksum_verify(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 def _op_qr_save(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     target = absolute_path(ctx, b.get("path"))
     assert_creatable(ctx, os.path.dirname(target))
+    assert_modifiable_target(ctx, target)
     data = b.get("dataUrl") or b.get("svg") or b.get("text") or ""
     if isinstance(data, str) and data.startswith("data:") and "," in data:
-        raw = base64.b64decode(data.split(",", 1)[1])
-        Path(target).write_bytes(raw)
+        b64 = data.split(",", 1)[1]
+        if len(b64) > 32 * 1024 * 1024:
+            raise FmError("TOO_LARGE", "Image data exceeds limit.")
+        raw = base64.b64decode(b64)
+        atomic_write_bytes(target, raw, mode=0o644)
     else:
-        Path(target).write_text(str(data), "utf-8")
+        safe_save_text(ctx, target, str(data), mode=0o644)
     return {"saved": True, "path": target}
 
 
@@ -933,7 +985,10 @@ def _op_png_copy(ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:
 def _op_plan_preview(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     pid = secrets.token_hex(6)
     plan = {"id": pid, "operations": b.get("operations") or [], "createdAt": _dt.datetime.now(_dt.timezone.utc).isoformat()}
-    ctx.state.setdefault("plans", {})[pid] = plan
+    plans = ctx.state.setdefault("plans", {})
+    if len(plans) >= 20:
+        plans.pop(next(iter(plans)))
+    plans[pid] = plan
     return {"plan": plan}
 
 
@@ -959,9 +1014,9 @@ def _op_plan_discard(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     return {"discarded": True}
 
 
-def _scan_rel_files(root: str) -> dict[str, tuple[int, float]]:
+def _scan_rel_files(root: str, limit: int = 25_000) -> dict[str, tuple[int, float]]:
     out: dict[str, tuple[int, float]] = {}
-    for r, _dirs, files in os.walk(root):
+    for r, dirs, files in os.walk(root):
         for f in files:
             full = os.path.join(r, f)
             rel = os.path.relpath(full, root).replace("\\", "/")
@@ -970,6 +1025,11 @@ def _scan_rel_files(root: str) -> dict[str, tuple[int, float]]:
                 out[rel] = (st.st_size, st.st_mtime)
             except OSError:
                 pass
+            if len(out) >= limit:
+                dirs[:] = []
+                break
+        if len(out) >= limit:
+            break
     return out
 
 
@@ -1000,7 +1060,10 @@ def _op_compare_start(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
             "rightSize": rinfo[0] if rinfo else None,
         })
     cid = secrets.token_hex(6)
-    ctx.state.setdefault("compares", {})[cid] = {"id": cid, "left": left, "right": right, "entries": entries}
+    compares = ctx.state.setdefault("compares", {})
+    if len(compares) >= 20:
+        compares.pop(next(iter(compares)))
+    compares[cid] = {"id": cid, "left": left, "right": right, "entries": entries}
     return {"id": cid, "left": left, "right": right, "total": len(entries), "entries": entries}
 
 
@@ -1024,10 +1087,15 @@ def _op_compare_plan(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     return {"id": cmp_data["id"], "actions": actions}
 
 
+_COMPARE_MAX_BYTES = 20 * 1024 * 1024
+
+
 def _op_data_compare(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    left = absolute_path(ctx, b.get("left"))
-    right = absolute_path(ctx, b.get("right"))
+    left = assert_readable(ctx, b.get("left"))
+    right = assert_readable(ctx, b.get("right"))
     def _load(p: str) -> list[dict[str, Any]]:
+        if os.path.getsize(p) > _COMPARE_MAX_BYTES:
+            raise FmError("TOO_LARGE", "Compare file exceeds 20 MiB limit.")
         txt = Path(p).read_text("utf-8", errors="replace")
         if p.lower().endswith(".json"):
             val = json.loads(txt)
@@ -1039,8 +1107,20 @@ def _op_data_compare(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_text_compare(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    left_txt = Path(absolute_path(ctx, b["left"])).read_text("utf-8", errors="replace") if b.get("left") else str(b.get("leftText") or "")
-    right_txt = Path(absolute_path(ctx, b["right"])).read_text("utf-8", errors="replace") if b.get("right") else str(b.get("rightText") or "")
+    if b.get("left"):
+        lp = assert_readable(ctx, b["left"])
+        if os.path.getsize(lp) > _COMPARE_MAX_BYTES:
+            raise FmError("TOO_LARGE", "Left file exceeds 20 MiB limit.")
+        left_txt = Path(lp).read_text("utf-8", errors="replace")
+    else:
+        left_txt = str(b.get("leftText") or "")[:_COMPARE_MAX_BYTES]
+    if b.get("right"):
+        rp = assert_readable(ctx, b["right"])
+        if os.path.getsize(rp) > _COMPARE_MAX_BYTES:
+            raise FmError("TOO_LARGE", "Right file exceeds 20 MiB limit.")
+        right_txt = Path(rp).read_text("utf-8", errors="replace")
+    else:
+        right_txt = str(b.get("rightText") or "")[:_COMPARE_MAX_BYTES]
     diff = list(difflib.unified_diff(left_txt.splitlines(), right_txt.splitlines(), fromfile="left", tofile="right", lineterm=""))
     return {"diff": "\n".join(diff), "lines": diff, "identical": left_txt == right_txt}
 
@@ -1059,7 +1139,7 @@ def _load_workspaces(ctx: FmContext) -> list[dict[str, Any]]:
 
 def _save_workspaces(ctx: FmContext, items: list[dict[str, Any]]) -> None:
     os.makedirs(ctx.data_dir, exist_ok=True)
-    Path(_workspaces_file(ctx)).write_text(json.dumps(items, indent=2), "utf-8")
+    atomic_write_bytes(_workspaces_file(ctx), json.dumps(items, indent=2).encode("utf-8"), mode=0o600)
 
 
 def _op_workspace_list(ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:
@@ -1098,9 +1178,7 @@ def _op_workspace_export(ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_workspace_export_save(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    target = absolute_path(ctx, b.get("path"))
-    assert_creatable(ctx, os.path.dirname(target))
-    Path(target).write_text(json.dumps({"workspaces": _load_workspaces(ctx)}, indent=2), "utf-8")
+    target = safe_save_text(ctx, b.get("path"), json.dumps({"workspaces": _load_workspaces(ctx)}, indent=2), mode=0o644)
     return {"path": target}
 
 

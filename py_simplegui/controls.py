@@ -29,13 +29,20 @@ def invoke_callback(cb: Callable[..., Any] | None, win: Any, val: Any = None) ->
         ]
         has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
         if has_varargs or len(params) >= 2:
-            res = cb(win, val)
+            arity = 2
         elif len(params) == 1:
-            res = cb(win)
+            arity = 1
         else:
-            res = cb()
+            arity = 0
     except (ValueError, TypeError):
+        arity = 2
+
+    if arity == 2:
         res = cb(win, val)
+    elif arity == 1:
+        res = cb(win)
+    else:
+        res = cb()
 
     if inspect.isawaitable(res):
         try:

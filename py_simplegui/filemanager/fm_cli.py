@@ -172,14 +172,28 @@ def run_file_manager_cli(
             results = []
             for p_raw in pos:
                 fp = _resolve_user_path(ctx, p_raw, work_cwd)
-                data = Path(fp).read_bytes()
+                h_md5 = hashlib.md5()
+                h_sha1 = hashlib.sha1()
+                h_sha256 = hashlib.sha256()
+                h_sha512 = hashlib.sha512()
+                sz = 0
+                with open(fp, "rb") as fh:
+                    while True:
+                        buf = fh.read(65536)
+                        if not buf:
+                            break
+                        sz += len(buf)
+                        h_md5.update(buf)
+                        h_sha1.update(buf)
+                        h_sha256.update(buf)
+                        h_sha512.update(buf)
                 results.append({
                     "path": fp,
-                    "size": len(data),
-                    "md5": hashlib.md5(data).hexdigest(),
-                    "sha1": hashlib.sha1(data).hexdigest(),
-                    "sha256": hashlib.sha256(data).hexdigest(),
-                    "sha512": hashlib.sha512(data).hexdigest(),
+                    "size": sz,
+                    "md5": h_md5.hexdigest(),
+                    "sha1": h_sha1.hexdigest(),
+                    "sha256": h_sha256.hexdigest(),
+                    "sha512": h_sha512.hexdigest(),
                 })
             if json_flag:
                 out(json.dumps(results[0] if len(results) == 1 else results, indent=2))

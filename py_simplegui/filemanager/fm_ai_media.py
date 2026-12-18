@@ -13,21 +13,38 @@ import secrets
 import shutil
 import struct
 import subprocess
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any, Optional
 
-from .fm_core import FmContext, absolute_path, assert_creatable, is_screenshot_mode
+from .fm_core import FmContext, absolute_path, assert_creatable, is_screenshot_mode, safe_save_text
 from .fm_paths import FmError
 from .fm_settings import load_settings, update_settings
 
 _AUDIO_CACHE: dict[str, tuple[str, str]] = {}
+_AUDIO_CACHE_LOCK = threading.Lock()
+_AUDIO_CACHE_MAX = 64
+
+
+def _cache_audio(aid: str, path: str, mime: str) -> None:
+    with _AUDIO_CACHE_LOCK:
+        while len(_AUDIO_CACHE) >= _AUDIO_CACHE_MAX:
+            _oldest_k, (oldest_path, _) = next(iter(_AUDIO_CACHE.items()))
+            _AUDIO_CACHE.pop(_oldest_k, None)
+            try:
+                os.unlink(oldest_path)
+            except OSError:
+                pass
+        _AUDIO_CACHE[aid] = (path, mime)
 
 
 def get_cached_audio_file(audio_id: str) -> Optional[tuple[str, str]]:
-    item = _AUDIO_CACHE.get(audio_id)
+    with _AUDIO_CACHE_LOCK:
+        item = _AUDIO_CACHE.get(audio_id)
     if item and os.path.isfile(item[0]):
         return item
     return None
@@ -43,15 +60,32 @@ def _synthesize_wav(text: str, voice: str = "Zoey", speed: float = 1.0) -> str:
         aiff_path = out_wav + ".aiff"
         wpm = max(80, min(420, int(round(175 * float(speed or 1.0)))))
         try:
-            subprocess.run([say_bin, "-r", str(wpm), "-o", aiff_path, text[:4000]], timeout=15, check=False)
+            subprocess.run(
+                [say_bin, "-r", str(wpm), "-o", aiff_path, "-f", "-"],
+                input=text[:4000].encode("utf-8"),
+                timeout=15,
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             if os.path.isfile(aiff_path):
-                subprocess.run([afconvert_bin, "-f", "WAVE", "-d", "LEI16", aiff_path, out_wav], timeout=15, check=False)
-                os.unlink(aiff_path)
+                subprocess.run(
+                    [afconvert_bin, "-f", "WAVE", "-d", "LEI16", aiff_path, out_wav],
+                    timeout=15,
+                    check=False,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
                 if os.path.isfile(out_wav):
-                    _AUDIO_CACHE[aid] = (out_wav, "audio/wav")
+                    _cache_audio(aid, out_wav, "audio/wav")
                     return aid
         except Exception:
             pass
+        finally:
+            try:
+                os.unlink(aiff_path)
+            except OSError:
+                pass
     # Clean silent PCM WAV fallback
     sr = 22050
     dur = max(0.2, min(4.0, len(text) * 0.04))
@@ -59,7 +93,7 @@ def _synthesize_wav(text: str, voice: str = "Zoey", speed: float = 1.0) -> str:
     data = b"\x00\x00" * nsamples
     hdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(data), b"WAVE", b"fmt ", 16, 1, 1, sr, sr * 2, 2, 16, b"data", len(data))
     Path(out_wav).write_bytes(hdr + data)
-    _AUDIO_CACHE[aid] = (out_wav, "audio/wav")
+    _cache_audio(aid, out_wav, "audio/wav")
     return aid
 
 
@@ -71,13 +105,22 @@ def _clean_doc_text(raw: str) -> str:
     return txt
 
 
+_OLLAMA_MAX_BYTES = 16 * 1024 * 1024
+
+
 def _ollama_request(base_url: str, path: str, method: str = "GET", payload: Optional[dict[str, Any]] = None) -> Any:
     url = base_url.rstrip("/") + path
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise FmError("BAD_URL", "Unsupported Ollama URL scheme.")
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     headers = {"Content-Type": "application/json"} if data is not None else {}
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=5.0) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        raw = resp.read(_OLLAMA_MAX_BYTES + 1)
+        if len(raw) > _OLLAMA_MAX_BYTES:
+            raise FmError("TOO_LARGE", "Ollama response exceeds 16 MiB limit.")
+        return json.loads(raw.decode("utf-8"))
 
 
 def _ollama_base(ctx: FmContext) -> str:
@@ -291,7 +334,7 @@ AI_MEDIA_OPERATIONS = {
     "phonon/save": lambda c, b: _op_phonon_speak(c, b),
     "phonon/audiobook": lambda c, b: _op_phonon_speak(c, b),
     "phonon/video": lambda c, b: _op_phonon_speak(c, b),
-    "phonon/savetxt": lambda c, b: (Path(absolute_path(c, b["path"])).write_text(_clean_doc_text(str(b.get("text") or "")), "utf-8"), {"path": absolute_path(c, b["path"])})[1],
+    "phonon/savetxt": lambda c, b: {"path": safe_save_text(c, b.get("path"), _clean_doc_text(str(b.get("text") or "")))},
     "ollama/status": _op_ollama_status,
     "ollama/installStatus": lambda c, b: _op_ollama_status(c, b)["installStatus"],
     "ollama/install": lambda _c, _b: {"started": False},
@@ -351,7 +394,7 @@ AI_MEDIA_OPERATIONS = {
     "transcribe/run": lambda _c, _b: {"text": "", "segments": []},
     "transcribe/mic": lambda _c, _b: {"text": "", "segments": []},
     "transcribe/format": _op_transcribe_format,
-    "transcribe/save": lambda c, b: (Path(absolute_path(c, b["path"])).write_text(str(b.get("text") or ""), "utf-8"), {"path": absolute_path(c, b["path"])})[1],
+    "transcribe/save": lambda c, b: {"path": safe_save_text(c, b.get("path"), str(b.get("text") or ""))},
     "transcribe/install": lambda _c, _b: {"installed": False},
     "kindle/status": _op_kindle_status,
     "kindle/windows": _op_kindle_windows,

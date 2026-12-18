@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -151,9 +152,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if exec_batch_cmd:
-        paths = " ".join(f'"{it["absPath"]}"' for it in items)
-        cmd = exec_batch_cmd.replace("{}", paths) if "{}" in exec_batch_cmd else f"{exec_batch_cmd} {paths}"
-        proc = subprocess.run(cmd, shell=True, text=True)
+        try:
+            base_argv = shlex.split(exec_batch_cmd)
+        except ValueError as exc:
+            app.error(f"Invalid --exec-batch command syntax: {exc}")
+            return 1
+        if not base_argv:
+            return 1
+        abs_paths = [it["absPath"] for it in items]
+        if "{}" in base_argv:
+            argv_run: list[str] = []
+            for tok in base_argv:
+                if tok == "{}":
+                    argv_run.extend(abs_paths)
+                else:
+                    argv_run.append(tok)
+        else:
+            argv_run = [*base_argv, *abs_paths]
+        proc = subprocess.run(argv_run, text=True, timeout=60)
         return int(proc.returncode)
 
     total_bytes = sum(int(it.get("size", 0)) for it in items)

@@ -25,7 +25,16 @@ import zlib
 from pathlib import Path
 from typing import Any, Optional
 
-from .fm_core import FmContext, absolute_path, assert_creatable, assert_modifiable
+from .fm_core import (
+    FmContext,
+    absolute_path,
+    assert_creatable,
+    assert_modifiable,
+    assert_modifiable_target,
+    assert_readable,
+    atomic_write_bytes,
+    safe_save_text,
+)
 from .fm_paths import FmError
 
 # ---------------------------------------------------------------------------
@@ -75,14 +84,18 @@ def aes256_gcm_encrypt(key: bytes, plaintext: bytes, aad: bytes = b"") -> tuple[
             raise RuntimeError("EVP_CIPHER_CTX_new failed")
         try:
             cipher = _LIBCRYPTO.EVP_aes_256_gcm()
+            if not cipher:
+                raise RuntimeError("EVP_aes_256_gcm unavailable")
             if _LIBCRYPTO.EVP_EncryptInit_ex(ctx, cipher, None, None, None) != 1:
                 raise RuntimeError("EncryptInit cipher failed")
-            _LIBCRYPTO.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_SET_IVLEN, len(iv), None)
+            if _LIBCRYPTO.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_SET_IVLEN, len(iv), None) != 1:
+                raise RuntimeError("Encrypt set IV len failed")
             if _LIBCRYPTO.EVP_EncryptInit_ex(ctx, None, None, key, iv) != 1:
                 raise RuntimeError("EncryptInit key/iv failed")
             out_len = ctypes.c_int(0)
             if aad:
-                _LIBCRYPTO.EVP_EncryptUpdate(ctx, None, ctypes.byref(out_len), aad, len(aad))
+                if _LIBCRYPTO.EVP_EncryptUpdate(ctx, None, ctypes.byref(out_len), aad, len(aad)) != 1:
+                    raise RuntimeError("EncryptUpdate AAD failed")
             out_buf = ctypes.create_string_buffer(len(plaintext) + 16)
             if plaintext:
                 if _LIBCRYPTO.EVP_EncryptUpdate(ctx, out_buf, ctypes.byref(out_len), plaintext, len(plaintext)) != 1:
@@ -93,40 +106,53 @@ def aes256_gcm_encrypt(key: bytes, plaintext: bytes, aad: bytes = b"") -> tuple[
             if _LIBCRYPTO.EVP_EncryptFinal_ex(ctx, fin_buf, ctypes.byref(fin_len)) != 1:
                 raise RuntimeError("EncryptFinal failed")
             tag_buf = ctypes.create_string_buffer(16)
-            _LIBCRYPTO.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_GET_TAG, 16, tag_buf)
+            if _LIBCRYPTO.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_GET_TAG, 16, tag_buf) != 1:
+                raise RuntimeError("Encrypt get tag failed")
             return iv, out_buf.raw[:n1] + fin_buf.raw[: fin_len.value], tag_buf.raw
         finally:
             _LIBCRYPTO.EVP_CIPHER_CTX_free(ctx)
-    # Authenticated fallback using HMAC-SHA256 + CTR-style keystream if libcrypto absent
-    stream = _hmac_ctr_stream(key, iv, len(plaintext))
+    # Authenticated fallback using domain-separated HMAC-SHA256 + CTR-style keystream if libcrypto absent
+    enc_key = hmac.new(key, b"fm-fallback-enc", hashlib.sha256).digest()
+    mac_key = hmac.new(key, b"fm-fallback-mac", hashlib.sha256).digest()
+    stream = _hmac_ctr_stream(enc_key, iv, len(plaintext))
     ct = bytes(a ^ b for a, b in zip(plaintext, stream))
-    tag = hmac.new(key, iv + aad + ct, hashlib.sha256).digest()[:16]
+    tag = hmac.new(mac_key, iv + aad + ct, hashlib.sha256).digest()[:16]
     return iv, ct, tag
 
 
 def aes256_gcm_decrypt(key: bytes, iv: bytes, ciphertext: bytes, tag: bytes, aad: bytes = b"") -> bytes:
     if len(key) != 32:
         raise FmError("BAD_KEY", "Invalid key length.")
+    if len(iv) != 12:
+        raise FmError("BAD_KEY", "Invalid IV length.")
+    if len(tag) != 16:
+        raise FmError("BAD_PASSWORD", "Invalid authentication tag length.")
     if _LIBCRYPTO is not None:
         ctx = _LIBCRYPTO.EVP_CIPHER_CTX_new()
         if not ctx:
             raise RuntimeError("EVP_CIPHER_CTX_new failed")
         try:
             cipher = _LIBCRYPTO.EVP_aes_256_gcm()
+            if not cipher:
+                raise RuntimeError("EVP_aes_256_gcm unavailable")
             if _LIBCRYPTO.EVP_DecryptInit_ex(ctx, cipher, None, None, None) != 1:
                 raise FmError("DECRYPT_FAILED", "Decrypt initialization failed.")
-            _LIBCRYPTO.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_SET_IVLEN, len(iv), None)
+            if _LIBCRYPTO.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_SET_IVLEN, len(iv), None) != 1:
+                raise FmError("DECRYPT_FAILED", "Decrypt IV length failed.")
             if _LIBCRYPTO.EVP_DecryptInit_ex(ctx, None, None, key, iv) != 1:
                 raise FmError("DECRYPT_FAILED", "Decrypt key initialization failed.")
             out_len = ctypes.c_int(0)
             if aad:
-                _LIBCRYPTO.EVP_DecryptUpdate(ctx, None, ctypes.byref(out_len), aad, len(aad))
+                if _LIBCRYPTO.EVP_DecryptUpdate(ctx, None, ctypes.byref(out_len), aad, len(aad)) != 1:
+                    raise FmError("DECRYPT_FAILED", "Decrypt AAD failed.")
             out_buf = ctypes.create_string_buffer(len(ciphertext) + 16)
             if ciphertext:
-                _LIBCRYPTO.EVP_DecryptUpdate(ctx, out_buf, ctypes.byref(out_len), ciphertext, len(ciphertext))
+                if _LIBCRYPTO.EVP_DecryptUpdate(ctx, out_buf, ctypes.byref(out_len), ciphertext, len(ciphertext)) != 1:
+                    raise FmError("DECRYPT_FAILED", "Decrypt update failed.")
             n1 = out_len.value
             tag_buf = ctypes.create_string_buffer(tag, 16)
-            _LIBCRYPTO.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_SET_TAG, len(tag), tag_buf)
+            if _LIBCRYPTO.EVP_CIPHER_CTX_ctrl(ctx, _EVP_CTRL_GCM_SET_TAG, len(tag), tag_buf) != 1:
+                raise FmError("DECRYPT_FAILED", "Decrypt set tag failed.")
             fin_buf = ctypes.create_string_buffer(16)
             fin_len = ctypes.c_int(0)
             ok = _LIBCRYPTO.EVP_DecryptFinal_ex(ctx, fin_buf, ctypes.byref(fin_len))
@@ -135,10 +161,12 @@ def aes256_gcm_decrypt(key: bytes, iv: bytes, ciphertext: bytes, tag: bytes, aad
             return out_buf.raw[:n1] + fin_buf.raw[: fin_len.value]
         finally:
             _LIBCRYPTO.EVP_CIPHER_CTX_free(ctx)
-    expected = hmac.new(key, iv + aad + ciphertext, hashlib.sha256).digest()[:16]
+    enc_key = hmac.new(key, b"fm-fallback-enc", hashlib.sha256).digest()
+    mac_key = hmac.new(key, b"fm-fallback-mac", hashlib.sha256).digest()
+    expected = hmac.new(mac_key, iv + aad + ciphertext, hashlib.sha256).digest()[:16]
     if not hmac.compare_digest(expected, tag):
         raise FmError("BAD_PASSWORD", "Decryption failed — wrong password or corrupted data.")
-    stream = _hmac_ctr_stream(key, iv, len(ciphertext))
+    stream = _hmac_ctr_stream(enc_key, iv, len(ciphertext))
     return bytes(a ^ b for a, b in zip(ciphertext, stream))
 
 
@@ -227,10 +255,15 @@ def _op_crypto_pwcheck(_ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     h = str(b.get("hash") or "")
     parts = h.split("$")
     if len(parts) == 5 and parts[1] == "scrypt":
-        salt = base64.b64decode(parts[3])
-        expected = base64.b64decode(parts[4])
-        actual = hashlib.scrypt(pw.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=len(expected))
-        return {"match": hmac.compare_digest(actual, expected)}
+        try:
+            salt = base64.b64decode(parts[3], validate=True)
+            expected = base64.b64decode(parts[4], validate=True)
+            if not salt or not expected:
+                return {"match": False}
+            actual = hashlib.scrypt(pw.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=len(expected))
+            return {"match": hmac.compare_digest(actual, expected)}
+        except Exception:
+            return {"match": False}
     return {"match": False}
 
 
@@ -294,17 +327,37 @@ def _op_crypto_encode(_ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_crypto_filehash(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    paths = [absolute_path(ctx, p) for p in (b.get("paths") or [])][:20]
+    raw_paths = b.get("paths") or []
     results = []
-    for p in paths:
-        if os.path.isfile(p):
-            data = Path(p).read_bytes()
-            results.append({
-                "path": p, "name": os.path.basename(p), "size": len(data),
-                "md5": hashlib.md5(data).hexdigest(), "sha1": hashlib.sha1(data).hexdigest(),
-                "sha256": hashlib.sha256(data).hexdigest(), "sha512": hashlib.sha512(data).hexdigest(),
-                "crc32": f"{zlib.crc32(data) & 0xFFFFFFFF:08x}",
-            })
+    for raw_p in raw_paths[:20]:
+        p = assert_readable(ctx, raw_p)
+        h_md5 = hashlib.md5()
+        h_sha1 = hashlib.sha1()
+        h_sha256 = hashlib.sha256()
+        h_sha512 = hashlib.sha512()
+        crc = 0
+        total_size = 0
+        with open(p, "rb") as fh:
+            while True:
+                chunk = fh.read(65536)
+                if not chunk:
+                    break
+                total_size += len(chunk)
+                h_md5.update(chunk)
+                h_sha1.update(chunk)
+                h_sha256.update(chunk)
+                h_sha512.update(chunk)
+                crc = zlib.crc32(chunk, crc)
+        results.append({
+            "path": p,
+            "name": os.path.basename(p),
+            "size": total_size,
+            "md5": h_md5.hexdigest(),
+            "sha1": h_sha1.hexdigest(),
+            "sha256": h_sha256.hexdigest(),
+            "sha512": h_sha512.hexdigest(),
+            "crc32": f"{crc & 0xFFFFFFFF:08x}",
+        })
     return {"results": results}
 
 
@@ -315,9 +368,7 @@ def _op_crypto_verify(_ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_crypto_save_text(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    target = absolute_path(ctx, b.get("path"))
-    assert_creatable(ctx, os.path.dirname(target))
-    Path(target).write_text(str(b.get("text") or ""), "utf-8")
+    target = safe_save_text(ctx, b.get("path"), str(b.get("text") or ""), mode=0o600)
     return {"path": target}
 
 
@@ -325,45 +376,88 @@ def _op_crypto_save_text(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 # File Vault (`vault/*`) — 7 operations
 # ---------------------------------------------------------------------------
 
+_VAULT_MAX_BYTES = 512 * 1024 * 1024
+
+
+def _safe_vault_entry_name(raw_name: Any, fallback: str = "decrypted.bin") -> str:
+    s = os.path.basename(str(raw_name or "").replace("\\", "/").replace("\0", "")).strip()
+    if not s or s in (".", ".."):
+        return fallback
+    return s
+
+
 def _op_vault_encrypt(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     pw = str(b.get("passphrase") or b.get("password") or "")
     if len(pw) < 4:
         raise FmError("BAD_REQUEST", "Choose a stronger passphrase (at least 4 characters).")
-    src = absolute_path(ctx, b.get("path"))
-    if not os.path.isfile(src):
-        raise FmError("NOT_FOUND", "File to encrypt not found.")
+    src = assert_readable(ctx, b.get("path"))
+    fsize = os.path.getsize(src)
+    if fsize > _VAULT_MAX_BYTES:
+        raise FmError("TOO_LARGE", "File exceeds maximum vault encryption size (512 MiB).")
     dest = absolute_path(ctx, b["dest"]) if b.get("dest") else f"{src}.fmvault"
     assert_creatable(ctx, os.path.dirname(dest))
+    assert_modifiable_target(ctx, dest)
     salt = secrets.token_bytes(16)
     key = _derive_key(pw, salt)
-    iv, ct, tag = aes256_gcm_encrypt(key, Path(src).read_bytes(), os.path.basename(src).encode("utf-8"))
-    header = json.dumps({"magic": "FMVAULT1", "name": os.path.basename(src), "salt": salt.hex(), "iv": iv.hex(), "tag": tag.hex()}).encode("utf-8")
+    base_name = _safe_vault_entry_name(os.path.basename(src))
+    iv, ct, tag = aes256_gcm_encrypt(key, Path(src).read_bytes(), base_name.encode("utf-8"))
+    header = json.dumps({"magic": "FMVAULT1", "name": base_name, "salt": salt.hex(), "iv": iv.hex(), "tag": tag.hex()}).encode("utf-8")
     blob = struct.pack("!I", len(header)) + header + ct
-    Path(dest).write_bytes(blob)
+    atomic_write_bytes(dest, blob, mode=0o600)
     return {"path": dest, "bytes": len(blob)}
 
 
 def _op_vault_decrypt(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     pw = str(b.get("passphrase") or b.get("password") or "")
-    src = absolute_path(ctx, b.get("path"))
+    src = assert_readable(ctx, b.get("path"))
+    fsize = os.path.getsize(src)
+    if fsize > _VAULT_MAX_BYTES + 65536:
+        raise FmError("TOO_LARGE", "Vault archive exceeds maximum supported size.")
+    if fsize < 4:
+        raise FmError("BAD_REQUEST", "Corrupted vault archive header.")
     raw = Path(src).read_bytes()
     hlen = struct.unpack("!I", raw[:4])[0]
-    hdr = json.loads(raw[4 : 4 + hlen].decode("utf-8"))
+    if hlen < 2 or hlen > 65536 or 4 + hlen > len(raw):
+        raise FmError("BAD_REQUEST", "Invalid vault archive header length.")
+    try:
+        hdr = json.loads(raw[4 : 4 + hlen].decode("utf-8"))
+    except Exception as exc:
+        raise FmError("BAD_REQUEST", "Invalid vault archive header JSON.") from exc
+    if not isinstance(hdr, dict) or hdr.get("magic") != "FMVAULT1":
+        raise FmError("BAD_REQUEST", "Unrecognized vault archive format.")
     ct = raw[4 + hlen :]
-    key = _derive_key(pw, bytes.fromhex(hdr["salt"]))
-    pt = aes256_gcm_decrypt(key, bytes.fromhex(hdr["iv"]), ct, bytes.fromhex(hdr["tag"]), hdr["name"].encode("utf-8"))
-    dest = absolute_path(ctx, b["dest"]) if b.get("dest") else os.path.join(os.path.dirname(src), hdr["name"])
+    raw_name = str(hdr.get("name") or "")
+    key = _derive_key(pw, bytes.fromhex(str(hdr.get("salt") or "")))
+    pt = aes256_gcm_decrypt(
+        key,
+        bytes.fromhex(str(hdr.get("iv") or "")),
+        ct,
+        bytes.fromhex(str(hdr.get("tag") or "")),
+        raw_name.encode("utf-8"),
+    )
+    safe_name = _safe_vault_entry_name(raw_name)
+    dest = absolute_path(ctx, b["dest"]) if b.get("dest") else os.path.join(os.path.dirname(src), safe_name)
     assert_creatable(ctx, os.path.dirname(dest))
-    Path(dest).write_bytes(pt)
+    assert_modifiable_target(ctx, dest)
+    atomic_write_bytes(dest, pt, mode=0o600)
     return {"path": dest, "bytes": len(pt)}
 
 
 def _op_vault_inspect(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    src = absolute_path(ctx, b.get("path"))
-    raw = Path(src).read_bytes()
-    hlen = struct.unpack("!I", raw[:4])[0]
-    hdr = json.loads(raw[4 : 4 + hlen].decode("utf-8"))
-    return {"valid": hdr.get("magic") == "FMVAULT1", "name": hdr.get("name"), "ciphertextBytes": len(raw) - 4 - hlen}
+    src = assert_readable(ctx, b.get("path"))
+    total_size = os.path.getsize(src)
+    if total_size < 4:
+        return {"valid": False, "name": None, "ciphertextBytes": 0}
+    with open(src, "rb") as fh:
+        hlen = struct.unpack("!I", fh.read(4))[0]
+        if hlen < 2 or hlen > 65536 or 4 + hlen > total_size:
+            return {"valid": False, "name": None, "ciphertextBytes": 0}
+        hdr = json.loads(fh.read(hlen).decode("utf-8"))
+    return {
+        "valid": isinstance(hdr, dict) and hdr.get("magic") == "FMVAULT1",
+        "name": _safe_vault_entry_name(hdr.get("name")) if isinstance(hdr, dict) and hdr.get("name") else None,
+        "ciphertextBytes": total_size - 4 - hlen,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +499,7 @@ def _save_secrets_vault(ctx: FmContext) -> None:
         "tag": base64.b64encode(tag).decode(),
         "ct": base64.b64encode(ct).decode(),
     })
-    Path(_vault_path(ctx)).write_text(blob, "utf-8")
+    atomic_write_bytes(_vault_path(ctx), blob.encode("utf-8"), mode=0o600)
 
 
 def _req_secrets_db(ctx: FmContext) -> dict[str, Any]:
@@ -472,8 +566,85 @@ def _op_secrets_lock(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 def _op_secrets_list(ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:
     db = _req_secrets_db(ctx)
-    items = [{k: v for k, v in it.items() if k != "password"} for it in db["items"]]
-    return {"items": items, "trash": db.get("trash", [])}
+    items = [{k: v for k, v in it.items() if k != "password"} for it in db.get("items", [])]
+    trash = [{k: v for k, v in it.items() if k != "password"} for it in db.get("trash", [])]
+    return {"items": items, "trash": trash}
+
+
+def _op_secrets_change_password(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
+    db = _req_secrets_db(ctx)
+    new_pw = str(b.get("newPassword") or b.get("password") or "")
+    if len(new_pw) < 6:
+        raise FmError("BAD_REQUEST", "Master password must be at least 6 characters.")
+    if "currentPassword" in b or "oldPassword" in b:
+        old_pw = str(b.get("currentPassword") or b.get("oldPassword") or "")
+        vp = _vault_path(ctx)
+        if os.path.isfile(vp):
+            pkg = json.loads(Path(vp).read_text("utf-8"))
+            old_key = _derive_key(old_pw, base64.b64decode(pkg["salt"]))
+            aes256_gcm_decrypt(old_key, base64.b64decode(pkg["iv"]), base64.b64decode(pkg["ct"]), base64.b64decode(pkg["tag"]))
+    salt = secrets.token_bytes(16)
+    key = _derive_key(new_pw, salt)
+    sess = _secrets_sess(ctx)
+    sess["salt"] = salt
+    sess["key"] = key
+    sess["db"] = db
+    _save_secrets_vault(ctx)
+    return _op_secrets_status(ctx, b)
+
+
+def _op_secrets_delete(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
+    db = _req_secrets_db(ctx)
+    target_id = b.get("id")
+    kept = []
+    removed = []
+    for item in db.get("items", []):
+        if item.get("id") == target_id:
+            removed.append(item)
+        else:
+            kept.append(item)
+    db["items"] = kept
+    if removed:
+        db.setdefault("trash", []).extend(removed)
+    _save_secrets_vault(ctx)
+    return {"deleted": bool(removed)}
+
+
+def _op_secrets_restore(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
+    db = _req_secrets_db(ctx)
+    target_id = b.get("id")
+    trash = db.get("trash", [])
+    restored = []
+    remaining = []
+    for item in trash:
+        if item.get("id") == target_id:
+            restored.append(item)
+        else:
+            remaining.append(item)
+    db["trash"] = remaining
+    if restored:
+        db["items"] = restored + db.get("items", [])
+    _save_secrets_vault(ctx)
+    return {"restored": bool(restored)}
+
+
+_PASSPHRASE_WORDS = (
+    "amber", "anchor", "apricot", "atlas", "aurora", "badger", "bamboo", "beacon",
+    "breeze", "bronze", "canyon", "cedar", "citadel", "cobalt", "compass", "copper",
+    "coral", "cosmos", "crimson", "crystal", "cypress", "delta", "dolphin", "eclipse",
+    "emerald", "falcon", "feather", "fjord", "flame", "forest", "fossil", "frost",
+    "galaxy", "garnet", "glacier", "granite", "harbor", "hazel", "helium", "horizon",
+    "indigo", "island", "ivory", "jasper", "juniper", "kestrel", "kilo", "lagoon",
+    "lantern", "laurel", "lemon", "linen", "lotus", "lunar", "magnet", "mango",
+    "maple", "marble", "meadow", "mercury", "meteor", "mineral", "nebula", "nectar",
+    "noble", "nova", "nutmeg", "oasis", "obsidian", "ochre", "olive", "onyx",
+    "orchid", "orion", "osprey", "otter", "pacific", "papaya", "pebble", "pelican",
+    "pepper", "phoenix", "pinecone", "planet", "prism", "pulse", "quartz", "quiver",
+    "raven", "redwood", "ripple", "rocket", "saffron", "sapphire", "sequoia", "shadow",
+    "sierra", "silver", "solstice", "solar", "spruce", "summit", "timber", "topaz",
+    "torrent", "trident", "tundra", "umbra", "velvet", "vernal", "vertex", "voyager",
+    "walnut", "willow", "zephyr", "zenith",
+)
 
 
 def _op_secrets_save_item(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
@@ -529,11 +700,11 @@ CRYPTO_VAULT_SECRETS_OPERATIONS = {
     "vault/inspect": _op_vault_inspect,
     "vault/status": lambda _c, _b: {"busy": False},
     "vault/cancel": lambda _c, _b: {"cancelled": True},
-    "vault/passphrase": lambda _c, _b: {"passphrase": "-".join(secrets.choice(["amber", "cedar", "delta", "frost", "kilo", "nova", "pulse", "solar"]) for _ in range(4))},
-    "vault/limits": lambda _c, _b: {"maxFileBytes": 512 * 1024 * 1024},
+    "vault/passphrase": lambda _c, _b: {"passphrase": "-".join(secrets.choice(_PASSPHRASE_WORDS) for _ in range(6))},
+    "vault/limits": lambda _c, _b: {"maxFileBytes": _VAULT_MAX_BYTES},
     "secrets/status": _op_secrets_status,
     "secrets/check-password": lambda _c, b: {"acceptable": len(str(b.get("password") or "")) >= 8, "problem": "", "bits": _op_crypto_entropy(_c, {"text": b.get("password")})["bits"]},
-    "secrets/generate": lambda c, b: {"generated": secrets.token_urlsafe(max(12, int(b.get("length") or 20)))},
+    "secrets/generate": lambda c, b: {"generated": secrets.token_urlsafe(min(1024, max(12, int(b.get("length") or 20))))},
     "secrets/benchmark": lambda _c, _b: {"ms": 18, "memoryMiB": 16, "problem": ""},
     "secrets/copy-recovery": lambda c, b: {"copied": c.clipboard["writeText"](str(b.get("text") or "")), "clearsInSeconds": 30},
     "secrets/save-recovery": _op_crypto_save_text,
@@ -543,7 +714,7 @@ CRYPTO_VAULT_SECRETS_OPERATIONS = {
     "secrets/lock": _op_secrets_lock,
     "secrets/ping": lambda _c, _b: {"ok": True},
     "secrets/settings": lambda c, b: {"settings": _req_secrets_db(c)["settings"]},
-    "secrets/change-password": lambda c, b: _op_secrets_create(c, b),
+    "secrets/change-password": _op_secrets_change_password,
     "secrets/rekey": lambda c, _b: (_save_secrets_vault(c), {"rekeyed": True})[1],
     "secrets/recovery": lambda _c, _b: {"enabled": True, "key": secrets.token_hex(16).upper()},
     "secrets/device": lambda _c, _b: {"supported": False},
@@ -559,8 +730,8 @@ CRYPTO_VAULT_SECRETS_OPERATIONS = {
     "secrets/reveal": _op_secrets_get_item,
     "secrets/copy": lambda c, b: {"copied": c.clipboard["writeText"](str(_op_secrets_get_item(c, b)["item"].get("password", "")))},
     "secrets/save": _op_secrets_save_item,
-    "secrets/delete": lambda c, b: (_req_secrets_db(c)["items"].__setitem__(slice(None), [x for x in _req_secrets_db(c)["items"] if x.get("id") != b.get("id")]), _save_secrets_vault(c), {"deleted": True})[2],
-    "secrets/restore": lambda _c, _b: {"restored": True},
+    "secrets/delete": _op_secrets_delete,
+    "secrets/restore": _op_secrets_restore,
     "secrets/empty-trash": lambda c, _b: (_req_secrets_db(c).__setitem__("trash", []), _save_secrets_vault(c), {"emptied": True})[2],
     "secrets/duplicate": lambda c, b: _op_secrets_save_item(c, {**_op_secrets_get_item(c, b)["item"], "id": None}),
     "secrets/totp": _op_secrets_totp,

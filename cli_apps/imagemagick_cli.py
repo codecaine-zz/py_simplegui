@@ -63,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
             [magick_bin, str(src), "-resize", resize, str(dest)],
             capture_output=True,
             text=True,
+            timeout=60,
         )
         if proc.returncode != 0:
             app.error(proc.stderr.strip() or f"ImageMagick exited with code {proc.returncode}")

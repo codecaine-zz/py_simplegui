@@ -169,6 +169,7 @@ console.log(
         env=env,
         capture_output=True,
         text=True,
+        timeout=60,
         check=True,
     )
     print("Exported JSON catalogs:", proc.stdout.strip())

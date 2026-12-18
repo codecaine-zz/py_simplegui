@@ -15,7 +15,7 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from .fm_core import FmContext, path_api
+from .fm_core import FmContext, atomic_write_bytes, path_api
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 _DEFAULTS_CACHE: Optional[dict[str, Any]] = None
@@ -469,22 +469,8 @@ def update_settings(
                 merged[k] = patch[k]
         nxt = sanitize_settings(merged, ctx)
         os.makedirs(ctx.data_dir, exist_ok=True)
-        tmp = f"{target}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
         stored = {**nxt, "backspaceGoesUp": True} if nxt["backspaceDeletes"] is False else nxt
-        try:
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            try:
-                os.write(fd, json.dumps(stored, indent=2).encode("utf-8"))
-            finally:
-                os.close(fd)
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, target)
-        except Exception:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        atomic_write_bytes(target, json.dumps(stored, indent=2).encode("utf-8"), mode=0o600)
         return nxt
 
 

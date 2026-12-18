@@ -35,11 +35,13 @@ def _execute_one(url: str, method: str, body: str) -> RequestResult:
         data_bytes = body.encode("utf-8")
         headers["Content-Type"] = "application/json"
 
+    if not Stdlib.isUrl(url):
+        return RequestResult(duration_ms=0.0, status_code=0, is_success=False, error_msg="Only http:// and https:// URLs are allowed")
     req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
     t0 = time.perf_counter()
     try:
         with urllib.request.urlopen(req, timeout=20.0) as resp:
-            resp.read()
+            resp.read(4 * 1024 * 1024)
             duration_ms = (time.perf_counter() - t0) * 1000.0
             code = int(resp.status)
             return RequestResult(
@@ -50,7 +52,7 @@ def _execute_one(url: str, method: str, body: str) -> RequestResult:
             )
     except urllib.error.HTTPError as err:
         if err.fp:
-            err.read()
+            err.read(1024 * 1024)
         duration_ms = (time.perf_counter() - t0) * 1000.0
         code = int(err.code)
         return RequestResult(
@@ -88,8 +90,8 @@ def main(argv: list[str] | None = None) -> int:
     target_url = app.getFlagString("url")
     method = app.getFlagString("method").upper()
     body = app.getFlagString("body")
-    total_reqs = max(1, app.getFlagInt("requests"))
-    concurrency = max(1, app.getFlagInt("concurrency"))
+    total_reqs = min(10_000, max(1, app.getFlagInt("requests")))
+    concurrency = min(64, max(1, app.getFlagInt("concurrency")))
     export_path = app.getFlagString("export")
 
     if not Stdlib.isUrl(target_url):

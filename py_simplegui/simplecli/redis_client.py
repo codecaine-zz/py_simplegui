@@ -24,13 +24,15 @@ class _InMemoryStore:
         return val, exp
 
     def command(self, *args: Any) -> Any:
+        if not args:
+            raise ValueError("Redis command requires at least one argument")
         cmd = str(args[0]).upper()
         if cmd == "PING":
             return args[1] if len(args) > 1 else "PONG"
-        if cmd == "GET":
+        if cmd == "GET" and len(args) >= 2:
             entry = self._valid(str(args[1]))
             return entry[0] if entry else None
-        if cmd == "SET":
+        if cmd == "SET" and len(args) >= 3:
             key, val = str(args[1]), str(args[2])
             exp = None
             idx = 3
@@ -53,9 +55,9 @@ class _InMemoryStore:
                     del self._data[str(k)]
                     removed += 1
             return removed
-        if cmd == "EXISTS":
+        if cmd == "EXISTS" and len(args) >= 2:
             return 1 if self._valid(str(args[1])) else 0
-        if cmd == "TTL":
+        if cmd == "TTL" and len(args) >= 2:
             entry = self._valid(str(args[1]))
             if not entry:
                 return -2
@@ -72,6 +74,11 @@ class _InMemoryStore:
         if cmd == "INFO":
             return f"# Memory\nused_memory_keys:{len(self._data)}\n"
         return None
+
+
+_REDIS_MAX_LINE = 1024 * 1024
+_REDIS_MAX_BULK = 32 * 1024 * 1024
+_REDIS_MAX_ARRAY = 100_000
 
 
 class NamespacedRedis:
@@ -93,6 +100,7 @@ class NamespacedRedis:
         self.timeout = timeout
         self.fallback_to_memory = fallback_to_memory
         self._sock: socket.socket | None = None
+        self._rfile: Any = None
         self._mem: _InMemoryStore | None = _InMemoryStore() if in_memory else None
 
         parsed = urllib.parse.urlparse(url)
@@ -114,6 +122,7 @@ class NamespacedRedis:
         sock = socket.create_connection((self.host, self.port), timeout=self.timeout)
         sock.settimeout(self.timeout)
         self._sock = sock
+        self._rfile = sock.makefile("rb")
         if self.password:
             self._send_raw("AUTH", self.password)
         if self.db:
@@ -121,12 +130,16 @@ class NamespacedRedis:
         return sock
 
     def _read_line(self, rfile: Any) -> bytes:
-        line = rfile.readline()
+        line = rfile.readline(_REDIS_MAX_LINE + 2)
         if not line:
             raise ConnectionError("Redis connection closed")
+        if len(line) > _REDIS_MAX_LINE + 1:
+            raise ValueError("Redis response line exceeded maximum length")
         return line.rstrip(b"\r\n")
 
-    def _read_resp(self, rfile: Any) -> Any:
+    def _read_resp(self, rfile: Any, depth: int = 0) -> Any:
+        if depth > 16:
+            raise ValueError("Redis RESP nesting depth exceeded")
         line = self._read_line(rfile)
         if not line:
             return None
@@ -142,24 +155,35 @@ class NamespacedRedis:
             n = int(payload)
             if n == -1:
                 return None
+            if n < -1 or n > _REDIS_MAX_BULK:
+                raise ValueError(f"Redis bulk string length out of bounds: {n}")
             data = rfile.read(n)
+            if len(data) != n:
+                raise ConnectionError("Truncated Redis bulk string")
             rfile.read(2)  # CRLF
             return data.decode("utf-8", errors="replace")
         if prefix == "*":
             n = int(payload)
             if n == -1:
                 return None
-            return [self._read_resp(rfile) for _ in range(n)]
+            if n < -1 or n > _REDIS_MAX_ARRAY:
+                raise ValueError(f"Redis array length out of bounds: {n}")
+            return [self._read_resp(rfile, depth + 1) for _ in range(n)]
         return line.decode("utf-8", errors="replace")
 
     def _send_raw(self, *args: Any) -> Any:
+        if not args:
+            raise ValueError("Redis command cannot be empty")
+        cmd_name = str(args[0])
+        if "\r" in cmd_name or "\n" in cmd_name:
+            raise ValueError("Invalid control characters in Redis command name")
         sock = self._ensure_conn()
         chunks = [f"*{len(args)}\r\n".encode("ascii")]
         for a in args:
             b = str(a).encode("utf-8")
             chunks.append(f"${len(b)}\r\n".encode("ascii") + b + b"\r\n")
         sock.sendall(b"".join(chunks))
-        rfile = sock.makefile("rb")
+        rfile = self._rfile or sock.makefile("rb")
         return self._read_resp(rfile)
 
     def _exec(self, *args: Any) -> Any:
@@ -219,6 +243,12 @@ class NamespacedRedis:
         return str(self._exec("INFO") or "")
 
     def close(self) -> None:
+        if self._rfile is not None:
+            try:
+                self._rfile.close()
+            except Exception:
+                pass
+            self._rfile = None
         if self._sock is not None:
             try:
                 self._sock.close()

@@ -21,16 +21,19 @@ from .fm_core import (
     absolute_path,
     assert_creatable,
     assert_modifiable,
+    atomic_write_bytes,
+    deepest_real_path,
     each_item,
     exists,
     lstat_or_null,
     move_tree,
     path_api,
 )
-from .fm_paths import FmError, describe_fs_error, unique_name
+from .fm_paths import FmError, describe_fs_error, is_same_or_inside, unique_name
 
 _TRASH_LOCKS_GUARD = threading.Lock()
 _TRASH_LOCKS: dict[str, threading.Lock] = {}
+_GRAVE_LOCK = threading.Lock()
 
 
 def _trash_lock(ctx: FmContext) -> threading.Lock:
@@ -102,15 +105,7 @@ def _read_index(ctx: FmContext) -> list[dict[str, Any]]:
 
 def _write_index(ctx: FmContext, records: list[dict[str, Any]]) -> None:
     os.makedirs(ctx.trash_root, exist_ok=True)
-    target = _index_file(ctx)
-    tmp = f"{target}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        os.write(fd, json.dumps(records, indent=2).encode("utf-8"))
-    finally:
-        os.close(fd)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, target)
+    atomic_write_bytes(_index_file(ctx), json.dumps(records, indent=2).encode("utf-8"), mode=0o600)
 
 
 def list_trash(ctx: FmContext) -> dict[str, Any]:
@@ -151,9 +146,11 @@ def move_to_trash(ctx: FmContext, inputs: Any) -> list[dict[str, Any]]:
             })
             return {"path": path, "id": tid, "name": name}
 
-        results = each_item(paths, _one, lambda e: describe_fs_error(e, "delete that"))
-        _write_index(ctx, records)
-        return results
+        try:
+            results = each_item(paths, _one, lambda e: describe_fs_error(e, "delete that"))
+            return results
+        finally:
+            _write_index(ctx, records)
 
 
 def restore_from_trash(ctx: FmContext, ids: Any) -> list[dict[str, Any]]:
@@ -163,26 +160,36 @@ def restore_from_trash(ctx: FmContext, ids: Any) -> list[dict[str, Any]]:
     with _trash_lock(ctx):
         records = _read_index(ctx)
         restored_ids: set[str] = set()
+        items_root_real = deepest_real_path(_items_dir(ctx)) or _items_dir(ctx)
 
         def _one(tid: str) -> dict[str, Any]:
             rec = next((r for r in records if r["id"] == tid), None)
             if not rec:
                 raise FmError("NOT_FOUND", "That item is no longer in the Recycle Bin.")
-            source = os.path.join(_items_dir(ctx), rec["id"], rec["name"])
-            parent = mod.dirname(rec["originalPath"])
+            rec_name = rec.get("name") or ""
+            if not rec_name or rec_name in (".", "..") or "/" in rec_name or "\\" in rec_name or "\0" in rec_name:
+                raise FmError("BAD_PATH", "Invalid Recycle Bin entry name.")
+            source = os.path.join(_items_dir(ctx), rec["id"], rec_name)
+            src_real = deepest_real_path(source)
+            if not src_real or not is_same_or_inside(src_real, items_root_real, ctx.platform):
+                raise FmError("PROTECTED", "Recycle Bin item path escapes bin directory.")
+            orig_path = absolute_path(ctx, rec["originalPath"])
+            parent = mod.dirname(orig_path)
             assert_creatable(ctx, parent)
             os.makedirs(parent, exist_ok=True)
             taken = set(os.listdir(parent))
-            final_name = unique_name(mod.basename(rec["originalPath"]), lambda n: n in taken)
+            final_name = unique_name(mod.basename(orig_path), lambda n: n in taken)
             dest = mod.join(parent, final_name)
             move_tree(source, dest)
             shutil.rmtree(os.path.join(_items_dir(ctx), rec["id"]), ignore_errors=True)
             restored_ids.add(tid)
             return {"id": tid, "restoredTo": dest}
 
-        results = each_item(ids, _one, lambda e: describe_fs_error(e, "restore that"))
-        _write_index(ctx, [r for r in records if r["id"] not in restored_ids])
-        return results
+        try:
+            results = each_item(ids, _one, lambda e: describe_fs_error(e, "restore that"))
+            return results
+        finally:
+            _write_index(ctx, [r for r in records if r["id"] not in restored_ids])
 
 
 def delete_from_trash(ctx: FmContext, ids: Any = None) -> dict[str, int]:
@@ -244,10 +251,7 @@ def _read_grave(root: str) -> list[dict[str, Any]]:
 
 def _write_grave(root: str, items: list[dict[str, Any]]) -> None:
     os.makedirs(root, exist_ok=True)
-    p = _grave_meta_file(root)
-    tmp = f"{p}.{secrets.token_hex(4)}.tmp"
-    Path(tmp).write_text(json.dumps(items, indent=2), "utf-8")
-    os.replace(tmp, p)
+    atomic_write_bytes(_grave_meta_file(root), json.dumps(items, indent=2).encode("utf-8"), mode=0o600)
 
 
 def _op_grave_status(ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:
@@ -272,73 +276,95 @@ def _op_grave_bury(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(paths, list) or not paths:
         raise FmError("BAD_REQUEST", "Select items to bury.")
     root = _graveyard_root(ctx)
-    os.makedirs(root, exist_ok=True)
-    items = _read_grave(root)
-    buried = []
-    for raw in paths:
-        src = absolute_path(ctx, raw)
-        assert_modifiable(ctx, src)
-        name = os.path.basename(src)
-        gid = secrets.token_hex(8)
-        dest_dir = os.path.join(root, gid)
-        os.makedirs(dest_dir, exist_ok=True)
-        dest = os.path.join(dest_dir, name)
-        st = os.lstat(src)
-        move_tree(src, dest)
-        rec = {
-            "id": gid,
-            "name": name,
-            "originalPath": src,
-            "buriedPath": dest,
-            "buriedAt": _dt.datetime.now(_dt.timezone.utc).isoformat().replace("+00:00", "Z"),
-            "isDir": stat.S_ISDIR(st.st_mode),
-            "size": 0 if stat.S_ISDIR(st.st_mode) else st.st_size,
-        }
-        items.append(rec)
-        buried.append(rec)
-    _write_grave(root, items)
-    return {"buried": buried, "count": len(buried), "graveyardDir": root}
+    with _GRAVE_LOCK:
+        os.makedirs(root, exist_ok=True)
+        items = _read_grave(root)
+        buried = []
+        try:
+            for raw in paths:
+                src = absolute_path(ctx, raw)
+                assert_modifiable(ctx, src)
+                name = os.path.basename(src)
+                gid = secrets.token_hex(8)
+                dest_dir = os.path.join(root, gid)
+                os.makedirs(dest_dir, exist_ok=True)
+                dest = os.path.join(dest_dir, name)
+                st = os.lstat(src)
+                move_tree(src, dest)
+                rec = {
+                    "id": gid,
+                    "name": name,
+                    "originalPath": src,
+                    "buriedPath": dest,
+                    "buriedAt": _dt.datetime.now(_dt.timezone.utc).isoformat().replace("+00:00", "Z"),
+                    "isDir": stat.S_ISDIR(st.st_mode),
+                    "size": 0 if stat.S_ISDIR(st.st_mode) else st.st_size,
+                }
+                items.append(rec)
+                buried.append(rec)
+        finally:
+            _write_grave(root, items)
+        return {"buried": buried, "count": len(buried), "graveyardDir": root}
 
 
 def _op_grave_restore(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     root = _graveyard_root(ctx)
+    root_real = deepest_real_path(root) or root
     ids = set(b.get("ids") or ([b["id"]] if b.get("id") else []))
-    items = _read_grave(root)
-    restored = []
-    kept = []
-    for rec in items:
-        if rec["id"] in ids or rec.get("buriedPath") in ids:
-            src = rec["buriedPath"]
-            orig = rec["originalPath"]
-            parent = os.path.dirname(orig)
-            assert_creatable(ctx, parent)
-            os.makedirs(parent, exist_ok=True)
-            taken = set(os.listdir(parent))
-            dest = os.path.join(parent, unique_name(os.path.basename(orig), lambda n: n in taken))
-            if os.path.exists(src):
-                move_tree(src, dest)
-                shutil.rmtree(os.path.dirname(src), ignore_errors=True)
-            restored.append({"id": rec["id"], "restoredTo": dest})
-        else:
-            kept.append(rec)
-    _write_grave(root, kept)
-    return {"restored": restored, "count": len(restored)}
+    with _GRAVE_LOCK:
+        items = _read_grave(root)
+        restored = []
+        kept = []
+        try:
+            for idx, rec in enumerate(items):
+                if rec.get("id") in ids or rec.get("buriedPath") in ids:
+                    src = str(rec.get("buriedPath") or "")
+                    src_parent_real = deepest_real_path(os.path.dirname(src)) or os.path.dirname(src)
+                    if not src or not is_same_or_inside(src_parent_real, root_real, ctx.platform):
+                        kept.append(rec)
+                        continue
+                    try:
+                        orig = absolute_path(ctx, rec["originalPath"])
+                    except Exception:
+                        kept.append(rec)
+                        continue
+                    parent = os.path.dirname(orig)
+                    assert_creatable(ctx, parent)
+                    os.makedirs(parent, exist_ok=True)
+                    taken = set(os.listdir(parent))
+                    dest = os.path.join(parent, unique_name(os.path.basename(orig), lambda n: n in taken))
+                    if os.path.lexists(src):
+                        move_tree(src, dest)
+                        shutil.rmtree(os.path.dirname(src), ignore_errors=True)
+                    restored.append({"id": rec["id"], "restoredTo": dest})
+                else:
+                    kept.append(rec)
+        except Exception:
+            # Keep any unprocessed records alongside kept so metadata is never lost
+            kept.extend(items[idx + 1 :])
+            raise
+        finally:
+            _write_grave(root, kept)
+        return {"restored": restored, "count": len(restored)}
 
 
 def _op_grave_decompose(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     root = _graveyard_root(ctx)
     ids = set(b.get("ids") or [])
-    items = _read_grave(root)
-    removed = 0
-    kept = []
-    for rec in items:
-        if not ids or rec["id"] in ids:
-            shutil.rmtree(os.path.join(root, rec["id"]), ignore_errors=True)
-            removed += 1
-        else:
-            kept.append(rec)
-    _write_grave(root, kept)
-    return {"decomposed": removed, "remaining": len(kept)}
+    with _GRAVE_LOCK:
+        items = _read_grave(root)
+        removed = 0
+        kept = []
+        for rec in items:
+            if not ids or rec["id"] in ids:
+                gid = str(rec.get("id") or "")
+                if re.match(r"^[a-f0-9]{16}$", gid):
+                    shutil.rmtree(os.path.join(root, gid), ignore_errors=True)
+                removed += 1
+            else:
+                kept.append(rec)
+        _write_grave(root, kept)
+        return {"decomposed": removed, "remaining": len(kept)}
 
 
 def _op_grave_check_or_verify(ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:

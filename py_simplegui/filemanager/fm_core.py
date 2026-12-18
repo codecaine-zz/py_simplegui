@@ -7,6 +7,7 @@ from __future__ import annotations
 import os
 import posixpath
 import ntpath
+import secrets
 import shutil
 import stat
 import subprocess
@@ -228,8 +229,14 @@ def absolute_path(ctx: FmContext, raw: object) -> str:
     if not mod.isabs(raw):
         raise FmError("BAD_PATH", "That location isn't a full path.")
     resolved = mod.normpath(raw)
-    if ctx.sandbox_root and not is_same_or_inside(resolved, ctx.sandbox_root, ctx.platform):
-        raise FmError("PROTECTED", "That location is outside the allowed workspace.")
+    if ctx.sandbox_root:
+        if not is_same_or_inside(resolved, ctx.sandbox_root, ctx.platform):
+            raise FmError("PROTECTED", "That location is outside the allowed workspace.")
+        if ctx.platform == platform_name():
+            real = deepest_real_path(resolved)
+            real_root = deepest_real_path(ctx.sandbox_root) or ctx.sandbox_root
+            if real and real_root and not is_same_or_inside(real, real_root, ctx.platform):
+                raise FmError("PROTECTED", "That location is outside the allowed workspace.")
     return resolved
 
 
@@ -304,6 +311,81 @@ def assert_creatable(ctx: FmContext, parent: str) -> None:
             )
             if real_reason:
                 raise FmError("PROTECTED", real_reason)
+
+
+def atomic_write_bytes(path: str, data: bytes, mode: int = 0o600) -> None:
+    """Atomically write bytes via O_CREAT|O_EXCL temporary file and os.replace."""
+    parent = os.path.dirname(os.path.abspath(path))
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = os.path.join(parent, f".{os.path.basename(path)}.tmp.{os.getpid()}.{secrets.token_hex(6)}")
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
+def assert_modifiable_target(ctx: FmContext, target_path: str) -> None:
+    """Validate target is not protected, outside sandbox, or a symlink."""
+    assert_modifiable(ctx, target_path)
+    if ctx.platform == platform_name():
+        if os.path.islink(target_path):
+            raise FmError("PROTECTED", "Symlink targets cannot be overwritten directly.")
+        real = deepest_real_path(target_path)
+        if real:
+            if ctx.sandbox_root:
+                real_root = deepest_real_path(ctx.sandbox_root) or ctx.sandbox_root
+                if real_root and not is_same_or_inside(real, real_root, ctx.platform):
+                    raise FmError("PROTECTED", "That location is outside the allowed workspace.")
+            real_home = deepest_real_path(ctx.home) or ctx.home
+            real_trash = deepest_real_path(ctx.trash_root) or ctx.trash_root
+            real_reason = protected_reason(
+                real,
+                platform=ctx.platform,
+                home=real_home,
+                extra_protected=[real_trash],
+                kind="modify",
+            )
+            if real_reason:
+                raise FmError("PROTECTED", real_reason)
+
+
+def assert_readable(ctx: FmContext, target_path: Any) -> str:
+    """Validate readable file path within sandbox and outside trash_root; returns realpath."""
+    p = absolute_path(ctx, target_path)
+    real = os.path.realpath(p)
+    real_trash = deepest_real_path(ctx.trash_root) or ctx.trash_root
+    if real_trash and is_same_or_inside(real, real_trash, ctx.platform):
+        raise FmError("PROTECTED", "Recycle Bin internals cannot be read directly.")
+    if ctx.sandbox_root:
+        real_root = deepest_real_path(ctx.sandbox_root) or ctx.sandbox_root
+        if real_root and not is_same_or_inside(real, real_root, ctx.platform):
+            raise FmError("PROTECTED", "That location is outside the allowed workspace.")
+    if not os.path.isfile(real):
+        raise FmError("NOT_FOUND", "That file does not exist.")
+    return real
+
+
+def safe_save_text(ctx: FmContext, raw_path: Any, text: str, *, mode: int = 0o644) -> str:
+    """Safely validate parent/target and atomically save UTF-8 text."""
+    p = absolute_path(ctx, raw_path)
+    mod = path_api(ctx)
+    assert_creatable(ctx, mod.dirname(p))
+    assert_modifiable_target(ctx, p)
+    atomic_write_bytes(p, ("" if text is None else str(text)).encode("utf-8"), mode=mode)
+    return p
 
 
 def lstat_or_null(target: str) -> Optional[os.stat_result]:
@@ -388,7 +470,7 @@ def each_item(
     for item in items:
         try:
             out.append({"ok": True, "value": fn(item)})
-        except BaseException as exc:
+        except Exception as exc:
             err = describe(exc)
             out.append({"ok": False, "code": err["code"], "message": err["message"]})
     return out

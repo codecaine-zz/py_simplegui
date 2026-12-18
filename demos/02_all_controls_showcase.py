@@ -1,5 +1,12 @@
 """Demo 02: All Controls Showcase (Tabs, Tables, Charts, Pickers, Badges, Steppers, Kanban)."""
 
+import sys
+from pathlib import Path
+
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
 from py_simplegui import SimpleWindow, create_window
 
 

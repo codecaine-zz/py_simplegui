@@ -28,7 +28,7 @@ def _build_app() -> SimpleCLI:
 
 
 def _run_git(args: list[str]) -> str:
-    res = subprocess.run(["git", *args], capture_output=True, text=True)
+    res = subprocess.run(["git", *args], capture_output=True, text=True, timeout=60)
     if res.returncode != 0:
         msg = (res.stderr or "").strip() or f"git {args[0] if args else ''} exited with code {res.returncode}"
         raise RuntimeError(msg)

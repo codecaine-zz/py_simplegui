@@ -17,6 +17,7 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.parse
 import zipfile
@@ -104,8 +105,8 @@ def thumbnails_available(ctx: FmContext) -> bool:
 
 def _disk_space(path: str) -> Optional[dict[str, int]]:
     try:
-        st = os.statvfs(path)
-        return {"freeBytes": int(st.f_bavail * st.f_frsize), "totalBytes": int(st.f_blocks * st.f_frsize)}
+        du = shutil.disk_usage(path)
+        return {"freeBytes": int(du.free), "totalBytes": int(du.total)}
     except Exception:
         return None
 
@@ -262,6 +263,9 @@ def properties_of(ctx: FmContext, inputs: Any) -> dict[str, Any]:
     first_err: Optional[BaseException] = None
 
     for p in paths:
+        if time.monotonic() > deadline:
+            partial = True
+            break
         try:
             lst = os.lstat(p)
         except OSError as exc:
@@ -414,6 +418,7 @@ def list_places(ctx: FmContext) -> dict[str, Any]:
 def name_matcher(query: str):
     q = query.strip().lower()
     if "*" in q or "?" in q:
+        q = re.sub(r"\*+", "*", q)[:256]
         pat = "^" + re.escape(q).replace(r"\*", ".*").replace(r"\?", ".") + "$"
         rx = re.compile(pat, re.IGNORECASE)
         return lambda name: bool(rx.search(name))
@@ -470,7 +475,10 @@ def search_folder(ctx: FmContext, root_input: Any, query_input: Any, **options: 
 
 def _sqlite_rich_preview(path: str, size: int) -> Optional[dict[str, Any]]:
     try:
-        conn = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True)
+        real = os.path.realpath(path)
+        conn = sqlite3.connect(Path(real).as_uri() + "?mode=ro", uri=True, timeout=3.0)
+        deadline = time.monotonic() + 3.0
+        conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
         conn.row_factory = sqlite3.Row
     except Exception:
         return None
@@ -531,11 +539,14 @@ def _archive_rich_preview(path: str, ext: str, size: int) -> Optional[dict[str, 
                     entries.append({"name": inf.filename, "isDir": inf.is_dir(), "size": inf.file_size, "compressedSize": inf.compress_size})
         elif ext in ("tar", "tar.gz", "tgz", "tar.bz2", "tbz2", "tbz", "tar.xz", "txz"):
             with tarfile.open(path, "r:*") as tf:
-                members = tf.getmembers()
-                total = len(members)
-                for m in members[:200]:
-                    uncompressed += m.size
-                    entries.append({"name": m.name, "isDir": m.isdir(), "size": m.size})
+                while total < 5000:
+                    m = tf.next()
+                    if m is None:
+                        break
+                    total += 1
+                    uncompressed += max(0, int(m.size or 0))
+                    if len(entries) < 200:
+                        entries.append({"name": m.name, "isDir": m.isdir(), "size": m.size})
         else:
             return None
         return {
@@ -551,7 +562,15 @@ def _archive_rich_preview(path: str, ext: str, size: int) -> Optional[dict[str, 
 
 def preview_file(ctx: FmContext, raw_input: Any) -> dict[str, Any]:
     path = absolute_path(ctx, raw_input)
-    st = os.stat(path)
+    real = os.path.realpath(path)
+    real_trash = deepest_real_path(ctx.trash_root) or ctx.trash_root
+    if real_trash and is_same_or_inside(real, real_trash, ctx.platform):
+        raise FmError("PROTECTED", "Recycle Bin internals cannot be previewed.")
+    if ctx.sandbox_root:
+        real_root = deepest_real_path(ctx.sandbox_root) or ctx.sandbox_root
+        if real_root and not is_same_or_inside(real, real_root, ctx.platform):
+            raise FmError("PROTECTED", "That location is outside the allowed workspace.")
+    st = os.stat(real)
     base = path_api(ctx).basename(path)
     if stat.S_ISDIR(st.st_mode):
         if is_document_package_name(base):
@@ -609,13 +628,17 @@ def preview_file(ctx: FmContext, raw_input: Any) -> dict[str, Any]:
 # Quick Look Thumbnails & `/api/raw`
 # ---------------------------------------------------------------------------
 
+_QL_LOCK = threading.Lock()
+
+
 def _ql_cache_dir(ctx: FmContext) -> str:
-    d = ctx.state.get("ql_cache_dir")
-    if not d:
-        d = tempfile.mkdtemp(prefix="fm-quicklook-")
-        ctx.state["ql_cache_dir"] = d
-        ctx.disposers.append(lambda: shutil.rmtree(d, ignore_errors=True))
-    return d
+    with _QL_LOCK:
+        d = ctx.state.get("ql_cache_dir")
+        if not d:
+            d = tempfile.mkdtemp(prefix="fm-quicklook-")
+            ctx.state["ql_cache_dir"] = d
+            ctx.disposers.append(lambda: shutil.rmtree(d, ignore_errors=True))
+        return d
 
 
 def thumbnail_for(ctx: FmContext, file_path: str) -> Optional[str]:
@@ -626,18 +649,21 @@ def thumbnail_for(ctx: FmContext, file_path: str) -> Optional[str]:
     except OSError:
         return None
     cache_dir = _ql_cache_dir(ctx)
-    key = hashlib.sha1(f"thumb|{file_path}|{st.st_mtime}|{st.st_size}".encode()).hexdigest()[:24]
+    key = hashlib.sha1(f"thumb|{file_path}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:24]
     out_png = os.path.join(cache_dir, f"{key}.png")
     if os.path.isfile(out_png) and os.path.getsize(out_png) > 0:
         return out_png
     ql = shutil.which("qlmanage")
     if ql:
         try:
-            subprocess.run([ql, "-t", "-s", "1400", "-o", cache_dir, file_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, check=False)
-            candidate = os.path.join(cache_dir, os.path.basename(file_path) + ".png")
-            if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
-                os.replace(candidate, out_png)
-                return out_png
+            with tempfile.TemporaryDirectory(dir=cache_dir) as work_dir:
+                subprocess.run([ql, "-t", "-s", "1400", "-o", work_dir, file_path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=12, check=False)
+                candidate = os.path.join(work_dir, os.path.basename(file_path) + ".png")
+                if os.path.isfile(candidate) and os.path.getsize(candidate) > 0:
+                    tmp_png = os.path.join(cache_dir, f"{key}.{secrets.token_hex(4)}.tmp")
+                    shutil.copy2(candidate, tmp_png)
+                    os.replace(tmp_png, out_png)
+                    return out_png
         except Exception:
             pass
     return image_preview_for(ctx, file_path)
@@ -649,12 +675,26 @@ def image_preview_for(ctx: FmContext, file_path: str) -> Optional[str]:
         return file_path
     sips = shutil.which("sips") if ctx.platform == "darwin" else None
     if sips:
-        cache_dir = _ql_cache_dir(ctx)
-        out_png = os.path.join(cache_dir, hashlib.sha1(file_path.encode()).hexdigest()[:20] + ".png")
         try:
-            subprocess.run([sips, "-s", "format", "png", file_path, "--out", out_png], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, check=False)
-            if os.path.isfile(out_png) and os.path.getsize(out_png) > 0:
+            st = os.stat(file_path)
+        except OSError:
+            return None
+        cache_dir = _ql_cache_dir(ctx)
+        key = hashlib.sha1(f"img|{file_path}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:24]
+        out_png = os.path.join(cache_dir, f"{key}.png")
+        if os.path.isfile(out_png) and os.path.getsize(out_png) > 0:
+            return out_png
+        tmp_png = os.path.join(cache_dir, f"{key}.{secrets.token_hex(4)}.png")
+        try:
+            subprocess.run([sips, "-s", "format", "png", file_path, "--out", tmp_png], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=8, check=False)
+            if os.path.isfile(tmp_png) and os.path.getsize(tmp_png) > 0:
+                os.replace(tmp_png, out_png)
                 return out_png
         except Exception:
             pass
+        finally:
+            try:
+                os.unlink(tmp_png)
+            except OSError:
+                pass
     return None

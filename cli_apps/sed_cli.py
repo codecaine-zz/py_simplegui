@@ -109,6 +109,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
 
         if resolved_file is not None and in_place:
+            if Path(file_flag).expanduser().is_symlink():
+                app.error(f"Refusing to modify symlink in-place: {file_flag}")
+                return 1
             resolved_file.write_text(output, encoding="utf-8")
             app.success(
                 f"Transformed {resolved_file} in-place ({replacements} match(es) updated)"

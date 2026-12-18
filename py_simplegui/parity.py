@@ -21,6 +21,7 @@ from .system import (
     get_system_places,
     move_to_trash,
     notify,
+    open_external,
     open_in_editor,
     open_in_terminal,
     open_path,
@@ -36,11 +37,63 @@ from .system import (
     set_secret,
     watch_path,
     write_clipboard_image,
+    write_file_atomic as _sys_write_file_atomic,
 )
 
 
 def _esc(val: Any) -> str:
     return _html.escape("" if val is None else str(val), quote=True)
+
+
+def _js_str(val: Any) -> str:
+    s = "" if val is None else str(val)
+    out = ["'"]
+    for ch in s:
+        if ch == "\\":
+            out.append("\\\\")
+        elif ch == "'":
+            out.append("\\x27")
+        elif ch == '"':
+            out.append("\\x22")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\r":
+            out.append("\\r")
+        elif ch == "\t":
+            out.append("\\t")
+        elif ch == "<":
+            out.append("\\x3c")
+        elif ch == ">":
+            out.append("\\x3e")
+        elif ch == "&":
+            out.append("\\x26")
+        elif ch == "\u2028":
+            out.append("\\u2028")
+        elif ch == "\u2029":
+            out.append("\\u2029")
+        elif ord(ch) < 32:
+            out.append(f"\\x{ord(ch):02x}")
+        else:
+            out.append(ch)
+    out.append("'")
+    return "".join(out)
+
+
+def _safe_href(val: Any, default: str = "about:blank") -> str:
+    s = ("" if val is None else str(val)).strip()
+    if not s:
+        return default
+    low = re.sub(r"[\x00-\x20\s]+", "", s).lower()
+    if low == "about:blank" or low.startswith(("https://", "http://", "/", "./", "../")):
+        return s
+    return default
+
+
+def _safe_css_color(val: Any, default: str = "#0284c7") -> str:
+    s = ("" if val is None else str(val)).strip()
+    if re.fullmatch(r"#[0-9a-fA-F]{3,8}|[a-zA-Z]{1,32}|(?:rgb|hsl)a?\([0-9.,%\s]+\)|var\(--[a-zA-Z0-9_-]+\)", s):
+        return s
+    return default
 
 
 def _hex_bytes(data: Any) -> list[int]:
@@ -537,11 +590,11 @@ class _SimpleWindowParityMixin:
         return self._mid_html("audio_waveform", f'<div class="sg-wave" role="img" aria-label="Audio waveform">{bars_html}</div>', control_id, **{**(opts or {}), **kwargs})
 
     def add_browser_view(self, url: str = "about:blank", width: int = 520, height: int = 260, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        safe = _esc(url)
+        safe = _esc(_safe_href(url))
         frame = (
             f'<div style="border:1px solid var(--card-border);border-radius:10px;overflow:hidden;">'
             f'<div style="padding:5px 10px;font-size:11.5px;border-bottom:1px solid var(--card-border);opacity:0.8;">🌐 {safe}</div>'
-            f'<iframe src="{safe}" sandbox="allow-scripts allow-same-origin" style="width:100%;height:{int(height)}px;border:0;background:#fff;"></iframe></div>'
+            f'<iframe src="{safe}" sandbox="allow-scripts" style="width:100%;height:{int(height)}px;border:0;background:#fff;"></iframe></div>'
         )
         return self._mid_html("browser_view", frame, width=width, **{**(opts or {}), **kwargs})
 
@@ -579,15 +632,15 @@ class _SimpleWindowParityMixin:
             cid = str(id_or_items)
             items = list(items_or_on_select or []) if isinstance(items_or_on_select, list) else []
             cb = on_select
-        ecid = _esc(cid)
+        jcid = _js_str(cid)
         btns = "".join(
-            f'<button type="button" class="sg-list-group-item" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(it)))})">{_esc(it)}</button>'
+            f'<button type="button" class="sg-list-group-item" onclick="window.sgEmit({jcid},\'click\',{_js_str(it)})">{_esc(it)}</button>'
             for it in items
         )
         html_doc = (
             f'<div style="border:1px solid var(--card-border);border-radius:10px;overflow:hidden;">'
             f'<input class="sg-input" style="width:100%;border:0;border-bottom:1px solid var(--card-border);border-radius:0;" '
-            f'placeholder="Type a command..." oninput="window.sgEmit(\'{ecid}\',\'change\',this.value)">'
+            f'placeholder="Type a command..." oninput="window.sgEmit({jcid},\'change\',this.value)">'
             f'<div class="sg-list-group" style="border:0;border-radius:0;">{btns}</div></div>'
         )
         ref = self._mid_html("command_palette", html_doc, cid, **{**(opts or {}), **kwargs})
@@ -598,32 +651,32 @@ class _SimpleWindowParityMixin:
     add_quick_open = add_command_palette
 
     def add_date_time_picker(self, control_id: str, initial_dt: str = "", opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        ecid = _esc(control_id)
+        jcid = _js_str(control_id)
         val = _esc(initial_dt)
         html_doc = (
             f'<input type="datetime-local" class="sg-input" value="{val}" '
-            f'onchange="window.sgEmit(\'{ecid}\',\'change\',this.value)">'
+            f'onchange="window.sgEmit({jcid},\'change\',this.value)">'
         )
         return self._mid_html("date_time_picker", html_doc, control_id, value=initial_dt, **{**(opts or {}), **kwargs})
 
     def add_date_range_picker(self, control_id: str, start_date: str = "", end_date: str = "", opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        ecid = _esc(control_id)
+        jcid = _js_str(control_id)
         html_doc = (
             f'<div class="rad-row">'
-            f'<input type="date" class="sg-input" value="{_esc(start_date)}" onchange="window.sgEmit(\'{ecid}\',\'change\',this.value)">'
+            f'<input type="date" class="sg-input" value="{_esc(start_date)}" onchange="window.sgEmit({jcid},\'change\',this.value)">'
             f'<span>to</span>'
-            f'<input type="date" class="sg-input" value="{_esc(end_date)}" onchange="window.sgEmit(\'{ecid}\',\'change\',this.value)">'
+            f'<input type="date" class="sg-input" value="{_esc(end_date)}" onchange="window.sgEmit({jcid},\'change\',this.value)">'
             f'</div>'
         )
         return self._mid_html("date_range_picker", html_doc, control_id, value=[start_date, end_date], **{**(opts or {}), **kwargs})
 
     def add_drop_zone(self, control_id: str = "drop_zone", prompt_text: str = "Drag & Drop files here or click to browse", opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        ecid = _esc(control_id)
+        jcid = _js_str(control_id)
         html_doc = (
             f'<div class="sg-dropzone" role="button" tabindex="0" '
-            f'onclick="window.sgEmit(\'{ecid}\',\'click\',\'browse\')" '
+            f'onclick="window.sgEmit({jcid},\'click\',\'browse\')" '
             f'ondragover="event.preventDefault()" '
-            f'ondrop="event.preventDefault();window.sgEmit(\'{ecid}\',\'change\',Array.from(event.dataTransfer.files||[]).map(function(f){{return f.name;}}))">'
+            f'ondrop="event.preventDefault();window.sgEmit({jcid},\'change\',Array.from(event.dataTransfer.files||[]).map(function(f){{return f.name;}}))">'
             f'📁 {_esc(prompt_text)}</div>'
         )
         return self._mid_html("drop_zone", html_doc, control_id, **{**(opts or {}), **kwargs})
@@ -662,10 +715,10 @@ class _SimpleWindowParityMixin:
         **kwargs: Any,
     ) -> SimpleControlRef:
         sel_set = set(selected or [])
-        ecid = _esc(control_id)
+        jcid = _js_str(control_id)
         btns = "".join(
             f'<button type="button" class="sg-chip-btn" data-active="{"true" if ch in sel_set else "false"}" '
-            f'onclick="var a=this.getAttribute(\'data-active\')===\'true\';this.setAttribute(\'data-active\',a?\'false\':\'true\');window.sgEmit(\'{ecid}\',\'change\',{_esc(json.dumps(str(ch)))})">{_esc(ch)}</button>'
+            f'onclick="var a=this.getAttribute(\'data-active\')===\'true\';this.setAttribute(\'data-active\',a?\'false\':\'true\');window.sgEmit({jcid},\'change\',{_js_str(ch)})">{_esc(ch)}</button>'
             for ch in chips_list
         )
         ref = self._mid_html("filter_chips", f'<div class="sg-chips">{btns}</div>', control_id, value=list(sel_set), **{**(opts or {}), **kwargs})
@@ -687,7 +740,7 @@ class _SimpleWindowParityMixin:
         opts: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> SimpleControlRef:
-        badge_cls = "sg-badge--success" if int(status) < 400 else "sg-badge--danger"
+        badge_cls = "sg-badge--success" if int(status) < 400 else "sg-badge--error"
         html_doc = (
             f'<div class="sg-http-card">'
             f'<div class="rad-row"><span class="sg-badge sg-badge--info">{_esc(method)}</span>'
@@ -755,13 +808,13 @@ class _SimpleWindowParityMixin:
         opts: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> SimpleControlRef:
-        ecid = _esc(control_id)
+        jcid = _js_str(control_id)
         html_doc = (
             f'<input class="sg-input" readonly value="{_esc(initial)}" placeholder="Press shortcut..." '
             f'onkeydown="event.preventDefault();var m=[];if(event.ctrlKey)m.push(\'ctrl\');if(event.altKey)m.push(\'alt\');'
             f'if(event.shiftKey)m.push(\'shift\');if(event.metaKey)m.push(\'meta\');'
             f'var k=String(event.key||\'\').toLowerCase();if([\'control\',\'shift\',\'alt\',\'meta\'].indexOf(k)<0)m.push(k);'
-            f'this.value=m.join(\'+\');window.sgEmit(\'{ecid}\',\'change\',this.value);">'
+            f'this.value=m.join(\'+\');window.sgEmit({jcid},\'change\',this.value);">'
         )
         ref = self._mid_html("shortcut_recorder", html_doc, control_id, value=initial, **{**(opts or {}), **kwargs})
         if callable(on_change):
@@ -805,10 +858,10 @@ class _SimpleWindowParityMixin:
         opts: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> SimpleControlRef:
-        ecid = _esc(control_id)
+        jcid = _js_str(control_id)
         stars = "".join(
             f'<button type="button" class="sg-star-btn" data-active="{"true" if i <= int(value) else "false"}" '
-            f'aria-label="{i} stars" onclick="var p=this.parentElement;p.querySelectorAll(\'.sg-star-btn\').forEach(function(b,idx){{b.setAttribute(\'data-active\',idx<{i}?\'true\':\'false\');}});window.sgEmit(\'{ecid}\',\'change\',{i})">★</button>'
+            f'aria-label="{i} stars" onclick="var p=this.parentElement;p.querySelectorAll(\'.sg-star-btn\').forEach(function(b,idx){{b.setAttribute(\'data-active\',idx<{i}?\'true\':\'false\');}});window.sgEmit({jcid},\'change\',{i})">★</button>'
             for i in range(1, max(1, int(max_val)) + 1)
         )
         ref = self._mid_html("star_rating", f'<div class="sg-stars">{stars}</div>', control_id, value=int(value), **{**(opts or {}), **kwargs})
@@ -831,12 +884,12 @@ class _SimpleWindowParityMixin:
         **kwargs: Any,
     ) -> SimpleControlRef:
         tag_list = list(tags or ["gui", "desktop", "rad"])
-        ecid = _esc(control_id)
+        jcid = _js_str(control_id)
         pills = "".join(f'<span class="sg-tag-pill">{_esc(t)}</span>' for t in tag_list)
         html_doc = (
             f'<div class="sg-tag-box">{pills}'
             f'<input class="sg-input" style="border:0;min-width:90px;flex:1;" placeholder="Add tag..." '
-            f'onkeydown="if(event.key===\'Enter\'&&this.value.trim()){{var s=document.createElement(\'span\');s.className=\'sg-tag-pill\';s.textContent=this.value.trim();this.parentElement.insertBefore(s,this);window.sgEmit(\'{ecid}\',\'change\',this.value.trim());this.value=\'\';}}"></div>'
+            f'onkeydown="if(event.key===\'Enter\'&&this.value.trim()){{var s=document.createElement(\'span\');s.className=\'sg-tag-pill\';s.textContent=this.value.trim();this.parentElement.insertBefore(s,this);window.sgEmit({jcid},\'change\',this.value.trim());this.value=\'\';}}"></div>'
         )
         ref = self._mid_html("tag_input", html_doc, control_id, value=tag_list, **{**(opts or {}), **kwargs})
         if callable(on_change):
@@ -935,12 +988,12 @@ class _SimpleWindowParityMixin:
         title = title_or_msg if isinstance(title_or_msg, str) else id_or_title
         body = msg_or_cb if isinstance(msg_or_cb, str) else ""
         cb = on_confirm or (msg_or_cb if callable(msg_or_cb) else (title_or_msg if callable(title_or_msg) else None))
-        ecid = _esc(cid)
+        jcid = _js_str(cid)
         html_doc = (
             f'<div class="sg-modal-box">'
             f'<div style="font-weight:700;font-size:15px;margin-bottom:6px;">{_esc(title)}</div>'
             f'<div style="opacity:0.86;margin-bottom:10px;">{_esc(body)}</div>'
-            f'<button type="button" class="sg-btn" onclick="window.sgEmit(\'{ecid}\',\'click\',\'confirm\')">OK</button></div>'
+            f'<button type="button" class="sg-btn" onclick="window.sgEmit({jcid},\'click\',\'confirm\')">OK</button></div>'
         )
         ref = self._mid_html("modal", html_doc, cid, **{**(opts or {}), **kwargs})
         if callable(cb):
@@ -1231,8 +1284,12 @@ class _SimpleWindowParityMixin:
                     errors[cid] = str(rule.get("message") or f"Must be at least {rule['minLength']} characters")
                 elif rule.get("maxLength") and len(s) > int(rule["maxLength"]):
                     errors[cid] = str(rule.get("message") or f"Must be at most {rule['maxLength']} characters")
-                elif rule.get("pattern") and not re.search(str(rule["pattern"]), s):
-                    errors[cid] = str(rule.get("message") or "Invalid format")
+                elif rule.get("pattern"):
+                    try:
+                        if not re.search(str(rule["pattern"]), s):
+                            errors[cid] = str(rule.get("message") or "Invalid format")
+                    except re.error:
+                        errors[cid] = str(rule.get("message") or "Invalid format")
         self.set_many_errors({cid: errors.get(cid) for cid in rules})
         return errors
 
@@ -1271,10 +1328,7 @@ class _SimpleWindowParityMixin:
 
     def write_file_atomic(self, file_path: str | Path, data: Any) -> Path:
         if isinstance(data, str):
-            p = Path(file_path).expanduser()
-            p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(data, encoding="utf-8")
-            return p
+            return _sys_write_file_atomic(file_path, data)
         return save_state_to_file(file_path, data)
 
     def undo_stack(self, max_history: int = 50) -> Any:
@@ -1890,7 +1944,8 @@ class _SimpleWindowParityMixin:
     def open_url(self, url: str) -> bool:
         return open_url(url)
 
-    open_external = open_url
+    def open_external(self, target: str) -> bool:
+        return open_external(target)
 
     def open_path(self, target_path: str | Path) -> bool:
         return open_path(target_path)
@@ -2146,12 +2201,12 @@ class _SimpleWindowParityMixin:
         **kwargs: Any,
     ) -> SimpleControlRef:
         cid = str((opts or {}).get("id") or kwargs.get("id") or self._next_id("tile"))  # type: ignore[attr-defined]
-        ecid = _esc(cid)
+        jcid = _js_str(cid)
         html_doc = (
             f'<button type="button" class="sg-btn" '
             f'style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:12px 14px;'
             f'border-radius:10px;border:1px solid var(--card-border);background:var(--card-bg);color:var(--fg);" '
-            f'onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(title)))})">'
+            f'onclick="window.sgEmit({jcid},\'click\',{_js_str(title)})">'
             f'<span style="font-size:24px;line-height:1;">{_esc(icon)}</span>'
             f'<span style="display:flex;flex-direction:column;gap:2px;min-width:0;">'
             f'<strong style="font-size:13.5px;">{_esc(title)}</strong>'
@@ -2187,15 +2242,15 @@ class _SimpleWindowParityMixin:
             extra_opts = {}
         merged = {**extra_opts, **(opts or {}), **kwargs}
         on_change = merged.pop("on_change", None) or merged.pop("onChange", None)
-        ecid = _esc(cid)
+        jcid = _js_str(cid)
         swatches = "".join(
             f'<button type="button" class="sg-swatch-btn" data-color="{_esc(c)}" '
             f'data-active="{"true" if c == selected else "false"}" aria-label="Color {_esc(c)}" '
-            f'style="width:24px;height:24px;border-radius:999px;background:{_esc(c)};cursor:pointer;'
+            f'style="width:24px;height:24px;border-radius:999px;background:{_esc(_safe_css_color(c))};cursor:pointer;'
             f'border:2px solid {"var(--fg)" if c == selected else "transparent"};padding:0;" '
             f'onclick="var p=this.parentElement;p.querySelectorAll(\'.sg-swatch-btn\').forEach(function(b){{b.setAttribute(\'data-active\',\'false\');b.style.borderColor=\'transparent\';}});'
             f'this.setAttribute(\'data-active\',\'true\');this.style.borderColor=\'var(--fg)\';'
-            f'window.sgEmit(\'{ecid}\',\'change\',{_esc(json.dumps(c))})"></button>'
+            f'window.sgEmit({jcid},\'change\',{_js_str(c)})"></button>'
             for c in colors
         )
         ref = self._mid_html(
@@ -2264,16 +2319,17 @@ class _SimpleWindowParityMixin:
             ph = str(f.get("placeholder") or "")
             val = "" if f.get("value") is None else str(f.get("value"))
             self.form_values_store.setdefault(fid, val)  # type: ignore[attr-defined]
-            self._control_index.setdefault(  # type: ignore[attr-defined]
-                fid,
-                {"id": fid, "control_type": "text_input", "label": lbl, "value": val, "placeholder": ph},
-            )
+            if fid not in self._control_index:  # type: ignore[attr-defined]
+                field_ctrl = {"id": fid, "control_type": "text_input", "label": lbl, "value": val, "placeholder": ph}
+                self._control_index[fid] = field_ctrl  # type: ignore[attr-defined]
+                self.controls.append(field_ctrl)  # type: ignore[attr-defined]
             efid = _esc(fid)
+            jfid = _js_str(fid)
             cols.append(
                 f'<div style="flex:1 1 140px;display:flex;flex-direction:column;gap:4px;min-width:0;">'
                 f'<label for="{efid}" style="font-size:12px;font-weight:600;opacity:0.85;">{_esc(lbl)}</label>'
                 f'<input id="{efid}" class="sg-input" value="{_esc(val)}" placeholder="{_esc(ph)}" '
-                f'oninput="window.sgEmit(\'{efid}\',\'change\',this.value)"></div>'
+                f'oninput="window.sgEmit({jfid},\'change\',this.value)"></div>'
             )
         html_doc = f'<div class="rad-row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;">{"".join(cols)}</div>'
         return self._mid_html("fields_row", html_doc, rowFields=list(fields), **{**(opts or {}), **kwargs})
@@ -2481,11 +2537,11 @@ class _SimpleWindowParityMixin:
         **kwargs: Any,
     ) -> SimpleControlRef:
         cid = str((opts or {}).get("id") or kwargs.get("id") or self._next_id("tbi"))  # type: ignore[attr-defined]
-        ecid = _esc(cid)
+        jcid = _js_str(cid)
         prefix = f"{_esc(icon)} " if icon else ""
         html_doc = (
             f'<button type="button" class="sg-btn" '
-            f'onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(label)))})">{prefix}{_esc(label)}</button>'
+            f'onclick="window.sgEmit({jcid},\'click\',{_js_str(label)})">{prefix}{_esc(label)}</button>'
         )
         ref = self._mid_html("toolbar_item", html_doc, cid, **{**(opts or {}), **kwargs})
         if callable(on_click):

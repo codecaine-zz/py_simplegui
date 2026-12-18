@@ -14,9 +14,21 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 import webbrowser
 from pathlib import Path
 from typing import Any, Callable
+
+
+def _ps_single_quote(val: str) -> str:
+    """Safely single-quote a string for PowerShell (prevents $(...) and $var expansion)."""
+    return "'" + str(val).replace("'", "''").replace("’", "’’") + "'"
+
+
+def _cmd_quote(val: str) -> str:
+    """Sanitize and quote a string for cmd.exe /K cd /d."""
+    clean = str(val).replace('"', "").replace("\r", "").replace("\n", "")
+    return f'"{clean}"'
 
 
 def is_screenshot_mode() -> bool:
@@ -127,7 +139,10 @@ def resolve_user_path(file_path: str | Path) -> str:
 
 
 def _clean_app_id(app_name: str) -> str:
-    return re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(app_name or "simplegui_app")).strip("_") or "simplegui_app"
+    cleaned = re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(app_name or "simplegui_app")).strip("._")
+    if not cleaned or cleaned in (".", ".."):
+        return "simplegui_app"
+    return cleaned
 
 
 def get_app_config_dir(app_name: str) -> Path:
@@ -195,14 +210,21 @@ def get_app_runtime_dir(app_name: str) -> Path:
     return base / "simplegui" / clean_id
 
 
+def _validate_safe_filename(file_name: str) -> str:
+    name = str(file_name or "").strip()
+    if not name or name in (".", "..") or "/" in name or "\\" in name or "\0" in name or Path(name).name != name:
+        raise ValueError(f"Unsafe config/state file name: {file_name!r}")
+    return name
+
+
 def get_app_config_file(app_name: str, file_name: str = "config.json") -> Path:
     """Return full path to a named config file inside `get_app_config_dir(app_name)`."""
-    return get_app_config_dir(app_name) / file_name
+    return get_app_config_dir(app_name) / _validate_safe_filename(file_name)
 
 
 def get_app_state_file(app_name: str, file_name: str = "state.json") -> Path:
     """Return full path to a named state file inside `get_app_state_dir(app_name)`."""
-    return get_app_state_dir(app_name) / file_name
+    return get_app_state_dir(app_name) / _validate_safe_filename(file_name)
 
 
 def write_file_atomic(file_path: str | Path, content: str) -> Path:
@@ -230,7 +252,7 @@ def force_exit(code: int = 0) -> None:
 
 def get_app_state_dir(app_id: str) -> Path:
     """Return OS-standard per-app state directory (respecting SIMPLEGUI_STATE_DIR override)."""
-    clean_id = re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(app_id or "simplegui_app")).strip("_") or "simplegui_app"
+    clean_id = _clean_app_id(app_id)
     override = os.environ.get("SIMPLEGUI_STATE_DIR")
     if override:
         base = Path(override).expanduser()
@@ -280,14 +302,14 @@ def copy_to_clipboard(text: str) -> bool:
     payload = str(text)
     try:
         if sys.platform == "darwin":
-            subprocess.run(["pbcopy"], input=payload.encode("utf-8"), check=True)
+            subprocess.run(["pbcopy"], input=payload.encode("utf-8"), check=True, timeout=5.0)
             return True
         if os.name == "nt":
-            subprocess.run(["clip"], input=payload.encode("utf-16le"), check=True)
+            subprocess.run(["clip"], input=payload.encode("utf-16le"), check=True, timeout=5.0)
             return True
         for cmd in (["wl-copy"], ["xclip", "-selection", "clipboard"], ["xsel", "--clipboard", "--input"]):
             try:
-                subprocess.run(cmd, input=payload.encode("utf-8"), check=True)
+                subprocess.run(cmd, input=payload.encode("utf-8"), check=True, timeout=5.0)
                 return True
             except FileNotFoundError:
                 continue
@@ -300,14 +322,14 @@ def read_clipboard_text() -> str:
     """Read plain text from the OS system clipboard."""
     try:
         if sys.platform == "darwin":
-            res = subprocess.run(["pbpaste"], capture_output=True, text=True, check=True)
+            res = subprocess.run(["pbpaste"], capture_output=True, text=True, check=True, timeout=5.0)
             return res.stdout
         if os.name == "nt":
-            res = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard"], capture_output=True, text=True, check=True)
+            res = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard"], capture_output=True, text=True, check=True, timeout=5.0)
             return res.stdout.rstrip("\r\n")
         for cmd in (["wl-paste", "-n"], ["xclip", "-o", "-selection", "clipboard"], ["xsel", "--clipboard", "--output"]):
             try:
-                res = subprocess.run(cmd, capture_output=True, text=True, check=True)
+                res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=5.0)
                 return res.stdout
             except FileNotFoundError:
                 continue
@@ -376,7 +398,7 @@ def build_open_in_terminal_command(dir_path: str | Path, platform_name: str | No
     if plat == "darwin":
         return {"command": "open", "args": ["-a", "Terminal", p]}
     if plat in ("win32", "nt"):
-        return {"command": "cmd.exe", "args": ["/c", "start", "cmd.exe", "/K", f"cd /d {p}"]}
+        return {"command": "cmd.exe", "args": ["/c", "start", "cmd.exe", "/K", f"cd /d {_cmd_quote(p)}"]}
     return {"command": "x-terminal-emulator", "args": ["--working-directory", p]}
 
 
@@ -387,13 +409,14 @@ def build_notify_command(opts: dict[str, Any], platform_name: str | None = None)
     body = str(opts.get("body") or opts.get("message") or "")
     subtitle = str(opts.get("subtitle") or "")
     if plat == "darwin":
-        script = f"display notification {json.dumps(body)} with title {json.dumps(title)}"
         if subtitle:
-            script += f" subtitle {json.dumps(subtitle)}"
-        return {"command": "osascript", "args": ["-e", script]}
+            script = "on run argv\n  display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)\nend run"
+            return {"command": "osascript", "args": ["-e", script, "--", body, title, subtitle]}
+        script = "on run argv\n  display notification (item 1 of argv) with title (item 2 of argv)\nend run"
+        return {"command": "osascript", "args": ["-e", script, "--", body, title]}
     if plat in ("win32", "nt"):
-        return {"command": "powershell.exe", "args": ["-NoProfile", "-Command", f"Write-Output {json.dumps(title + ': ' + body)}"]}
-    return {"command": "notify-send", "args": [title, body]}
+        return {"command": "powershell.exe", "args": ["-NoProfile", "-Command", f"Write-Output {_ps_single_quote(title + ': ' + body)}"]}
+    return {"command": "notify-send", "args": ["--", title, body]}
 
 
 def move_single_to_xdg_trash(resolved_path: str | Path, trash_root: str | Path | None = None) -> dict[str, str]:
@@ -415,7 +438,8 @@ def move_single_to_xdg_trash(resolved_path: str | Path, trash_root: str | Path |
     shutil.move(str(src), str(dest_path))
     import datetime as _dt
     del_date = _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
-    info_path.write_text(f"[Trash Info]\nPath={src}\nDeletionDate={del_date}\n", encoding="utf-8")
+    quoted_src = urllib.parse.quote(str(src), safe="/")
+    info_path.write_text(f"[Trash Info]\nPath={quoted_src}\nDeletionDate={del_date}\n", encoding="utf-8")
     return {"destPath": str(dest_path), "infoPath": str(info_path)}
 
 
@@ -456,12 +480,12 @@ def open_path(target_path: str | Path) -> bool:
     p = str(expand_path(target_path))
     try:
         if sys.platform == "darwin":
-            subprocess.Popen(["open", p])
+            subprocess.Popen(["open", p], start_new_session=True)
             return True
         if os.name == "nt":
             os.startfile(p)  # type: ignore[attr-defined]
             return True
-        subprocess.Popen(["xdg-open", p])
+        subprocess.Popen(["xdg-open", p], start_new_session=True)
         return True
     except Exception:
         return False
@@ -471,7 +495,7 @@ def reveal_in_folder(target_path: str | Path) -> bool:
     p = str(expand_path(target_path))
     try:
         if sys.platform == "darwin":
-            subprocess.Popen(["open", "-R", p])
+            subprocess.Popen(["open", "-R", p], start_new_session=True)
             return True
         if os.name == "nt":
             subprocess.Popen(["explorer", f"/select,{p}"])
@@ -485,11 +509,11 @@ def notify(title: str, message: str = "") -> bool:
     """Send a native OS desktop notification."""
     try:
         if sys.platform == "darwin":
-            script = f'display notification {json.dumps(str(message))} with title {json.dumps(str(title))}'
-            subprocess.Popen(["osascript", "-e", script])
+            script = "on run argv\n  display notification (item 1 of argv) with title (item 2 of argv)\nend run"
+            subprocess.Popen(["osascript", "-e", script, "--", str(message), str(title)], start_new_session=True)
             return True
         if sys.platform.startswith("linux"):
-            subprocess.Popen(["notify-send", str(title), str(message)])
+            subprocess.Popen(["notify-send", "--", str(title), str(message)], start_new_session=True)
             return True
     except Exception:
         pass
@@ -547,17 +571,18 @@ def open_in_terminal(target_path: str | Path | None = None) -> bool:
     dir_str = str(cwd)
     try:
         if sys.platform == "darwin":
-            subprocess.Popen(["open", "-a", "Terminal", dir_str])
+            subprocess.Popen(["open", "-a", "Terminal", dir_str], start_new_session=True)
             return True
         if os.name == "nt":
-            subprocess.Popen(["cmd", "/c", "start", "cmd", "/K", f"cd /d {dir_str}"])
+            flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
+            subprocess.Popen(["cmd.exe"], cwd=dir_str, creationflags=flags)
             return True
         for exe in ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"):
             if shutil.which(exe):
                 if exe == "gnome-terminal":
-                    subprocess.Popen([exe, "--working-directory", dir_str])
+                    subprocess.Popen([exe, "--working-directory", dir_str], start_new_session=True)
                 else:
-                    subprocess.Popen([exe], cwd=dir_str)
+                    subprocess.Popen([exe], cwd=dir_str, start_new_session=True)
                 return True
     except Exception:
         pass
@@ -571,7 +596,7 @@ def open_in_editor(target_path: str | Path) -> bool:
         cmd = candidate.strip()
         if cmd and shutil.which(cmd):
             try:
-                subprocess.Popen([cmd, p])
+                subprocess.Popen([cmd, p], start_new_session=True)
                 return True
             except Exception:
                 continue
@@ -586,8 +611,8 @@ def move_to_trash(target_path: str | Path) -> bool:
     abs_str = str(p.resolve())
     try:
         if sys.platform == "darwin":
-            script = f'tell application "Finder" to delete POSIX file {json.dumps(abs_str)}'
-            res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+            script = 'on run argv\n  tell application "Finder" to delete POSIX file (item 1 of argv)\nend run'
+            res = subprocess.run(["osascript", "-e", script, "--", abs_str], capture_output=True, text=True, timeout=10.0)
             if res.returncode == 0:
                 return True
             # Fallback to macOS ~/.Trash when headless / Finder AppleEvents unavailable
@@ -603,12 +628,12 @@ def move_to_trash(target_path: str | Path) -> bool:
             ps = (
                 "Add-Type -AssemblyName Microsoft.VisualBasic; "
                 f"[Microsoft.VisualBasic.FileIO.FileSystem]::Delete{kind}("
-                f"{json.dumps(abs_str)}, 'OnlyErrorDialogs', 'SendToRecycleBin')"
+                f"{_ps_single_quote(abs_str)}, 'OnlyErrorDialogs', 'SendToRecycleBin')"
             )
-            res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
+            res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=15.0)
             return res.returncode == 0
         if shutil.which("gio"):
-            res = subprocess.run(["gio", "trash", abs_str], capture_output=True)
+            res = subprocess.run(["gio", "trash", "--", abs_str], capture_output=True, timeout=10.0)
             if res.returncode == 0:
                 return True
         xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
@@ -635,15 +660,15 @@ def write_clipboard_image(png_bytes: bytes) -> bool:
         with os.fdopen(fd, "wb") as fh:
             fh.write(bytes(png_bytes))
         if sys.platform == "darwin":
-            script = f'set the clipboard to (read (POSIX file {json.dumps(tmp_path)}) as «class PNGf»)'
-            res = subprocess.run(["osascript", "-e", script], capture_output=True)
+            script = "on run argv\n  set the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\nend run"
+            res = subprocess.run(["osascript", "-e", script, "--", tmp_path], capture_output=True, timeout=5.0)
             return res.returncode == 0
         if sys.platform.startswith("linux"):
             if shutil.which("wl-copy"):
-                res = subprocess.run(["wl-copy", "--type", "image/png"], input=bytes(png_bytes), capture_output=True)
+                res = subprocess.run(["wl-copy", "--type", "image/png"], input=bytes(png_bytes), capture_output=True, timeout=5.0)
                 return res.returncode == 0
             if shutil.which("xclip"):
-                res = subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-i", tmp_path], capture_output=True)
+                res = subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-i", tmp_path], capture_output=True, timeout=5.0)
                 return res.returncode == 0
     except Exception:
         pass
@@ -662,30 +687,32 @@ def read_clipboard_image() -> bytes | None:
     try:
         if sys.platform == "darwin":
             if shutil.which("pngpaste"):
-                res = subprocess.run(["pngpaste", tmp_path], capture_output=True)
+                res = subprocess.run(["pngpaste", tmp_path], capture_output=True, timeout=5.0)
                 if res.returncode == 0 and Path(tmp_path).stat().st_size > 0:
                     return Path(tmp_path).read_bytes()
             script = (
-                f'set fp to open for access (POSIX file {json.dumps(tmp_path)}) with write permission\n'
-                'try\n'
-                '  set imgData to the clipboard as «class PNGf»\n'
-                '  write imgData to fp\n'
-                '  close access fp\n'
-                'on error\n'
-                '  close access fp\n'
-                '  error "no_png"\n'
-                'end try'
+                "on run argv\n"
+                "  set fp to open for access (POSIX file (item 1 of argv)) with write permission\n"
+                "  try\n"
+                "    set imgData to the clipboard as «class PNGf»\n"
+                "    write imgData to fp\n"
+                "    close access fp\n"
+                "  on error\n"
+                "    close access fp\n"
+                '    error "no_png"\n'
+                "  end try\n"
+                "end run"
             )
-            res = subprocess.run(["osascript", "-e", script], capture_output=True)
+            res = subprocess.run(["osascript", "-e", script, "--", tmp_path], capture_output=True, timeout=5.0)
             if res.returncode == 0 and Path(tmp_path).stat().st_size > 0:
                 return Path(tmp_path).read_bytes()
         elif sys.platform.startswith("linux"):
             if shutil.which("wl-paste"):
-                res = subprocess.run(["wl-paste", "--type", "image/png"], capture_output=True)
+                res = subprocess.run(["wl-paste", "--type", "image/png"], capture_output=True, timeout=5.0)
                 if res.returncode == 0 and res.stdout:
                     return res.stdout
             if shutil.which("xclip"):
-                res = subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"], capture_output=True)
+                res = subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"], capture_output=True, timeout=5.0)
                 if res.returncode == 0 and res.stdout:
                     return res.stdout
     except Exception:
@@ -715,6 +742,7 @@ def get_secret(service: str, account: str) -> str | None:
                 ["security", "find-generic-password", "-s", str(service), "-a", str(account), "-w"],
                 capture_output=True,
                 text=True,
+                timeout=10.0,
             )
             return res.stdout.rstrip("\r\n") if res.returncode == 0 else None
         if sys.platform.startswith("linux") and shutil.which("secret-tool"):
@@ -722,6 +750,7 @@ def get_secret(service: str, account: str) -> str | None:
                 ["secret-tool", "lookup", "service", str(service), "account", str(account)],
                 capture_output=True,
                 text=True,
+                timeout=10.0,
             )
             return res.stdout.rstrip("\r\n") if res.returncode == 0 else None
     except Exception:
@@ -733,10 +762,17 @@ def set_secret(service: str, account: str, value: str) -> bool:
     """Store a secret securely in the OS keychain (never falls back to plaintext files)."""
     try:
         if sys.platform == "darwin" and shutil.which("security"):
+            # Use `security -i` via stdin so secret value is not exposed in process argv (`ps`)
+            s_q = json.dumps(str(service))
+            a_q = json.dumps(str(account))
+            v_q = json.dumps(str(value))
+            cmd_line = f"add-generic-password -U -s {s_q} -a {a_q} -w {v_q}\n"
             res = subprocess.run(
-                ["security", "add-generic-password", "-U", "-s", str(service), "-a", str(account), "-w", str(value)],
+                ["security", "-i"],
+                input=cmd_line,
                 capture_output=True,
                 text=True,
+                timeout=10.0,
             )
             return res.returncode == 0
         if sys.platform.startswith("linux") and shutil.which("secret-tool"):
@@ -745,6 +781,7 @@ def set_secret(service: str, account: str, value: str) -> bool:
                 input=str(value),
                 capture_output=True,
                 text=True,
+                timeout=10.0,
             )
             return res.returncode == 0
     except Exception:
@@ -760,6 +797,7 @@ def delete_secret(service: str, account: str) -> bool:
                 ["security", "delete-generic-password", "-s", str(service), "-a", str(account)],
                 capture_output=True,
                 text=True,
+                timeout=10.0,
             )
             return res.returncode == 0
         if sys.platform.startswith("linux") and shutil.which("secret-tool"):
@@ -767,6 +805,7 @@ def delete_secret(service: str, account: str) -> bool:
                 ["secret-tool", "clear", "service", str(service), "account", str(account)],
                 capture_output=True,
                 text=True,
+                timeout=10.0,
             )
             return res.returncode == 0
     except Exception:
@@ -887,9 +926,9 @@ def get_system_appearance() -> dict[str, Any]:
     accent = "#0a84ff"
     try:
         if sys.platform == "darwin":
-            res = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True, text=True)
+            res = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True, text=True, timeout=3.0)
             is_dark = res.returncode == 0 and "dark" in res.stdout.lower()
-            acc = subprocess.run(["defaults", "read", "-g", "AppleAccentColor"], capture_output=True, text=True)
+            acc = subprocess.run(["defaults", "read", "-g", "AppleAccentColor"], capture_output=True, text=True, timeout=3.0)
             mac_accents = {
                 "-1": "#8e8e93",
                 "0": "#ff3b30",
@@ -905,14 +944,14 @@ def get_system_appearance() -> dict[str, Any]:
         elif os.name == "nt":
             import winreg  # type: ignore
 
-            key = winreg.OpenKey(
+            with winreg.OpenKey(
                 winreg.HKEY_CURRENT_USER,
                 r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-            )
-            val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
-            is_dark = int(val) == 0
+            ) as key:
+                val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+                is_dark = int(val) == 0
         else:
-            res = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"], capture_output=True, text=True)
+            res = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"], capture_output=True, text=True, timeout=3.0)
             if res.returncode == 0:
                 is_dark = "dark" in res.stdout.lower()
     except Exception:
@@ -1084,10 +1123,12 @@ def set_dock_badge(label: int | str | None = None) -> bool:
 def pick_file(title: str = "Select File") -> str | None:
     """Standalone OS file picker helper without requiring a window instance."""
     if sys.platform == "darwin":
+        script = "on run argv\n  return POSIX path of (choose file with prompt (item 1 of argv))\nend run"
         res = subprocess.run(
-            ["osascript", "-e", f'POSIX path of (choose file with prompt {json.dumps(title)})'],
+            ["osascript", "-e", script, "--", str(title)],
             capture_output=True,
             text=True,
+            timeout=120.0,
         )
         return res.stdout.strip() or None if res.returncode == 0 else None
     try:
@@ -1106,14 +1147,16 @@ def pick_files(title: str = "Select Files") -> list[str]:
     """Standalone OS multi-file picker helper."""
     if sys.platform == "darwin":
         script = (
-            f'set chosen to choose file with prompt {json.dumps(title)} with multiple selections allowed\n'
-            'set out to ""\n'
-            'repeat with f in chosen\n'
-            '  set out to out & POSIX path of f & linefeed\n'
-            'end repeat\n'
-            'return out'
+            "on run argv\n"
+            "  set chosen to choose file with prompt (item 1 of argv) with multiple selections allowed\n"
+            '  set out to ""\n'
+            "  repeat with f in chosen\n"
+            "    set out to out & POSIX path of f & linefeed\n"
+            "  end repeat\n"
+            "  return out\n"
+            "end run"
         )
-        res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+        res = subprocess.run(["osascript", "-e", script, "--", str(title)], capture_output=True, text=True, timeout=120.0)
         if res.returncode == 0:
             return [line.strip() for line in res.stdout.splitlines() if line.strip()]
         return []
@@ -1132,10 +1175,12 @@ def pick_files(title: str = "Select Files") -> list[str]:
 def pick_folder(title: str = "Select Folder") -> str | None:
     """Standalone OS folder picker helper."""
     if sys.platform == "darwin":
+        script = "on run argv\n  return POSIX path of (choose folder with prompt (item 1 of argv))\nend run"
         res = subprocess.run(
-            ["osascript", "-e", f'POSIX path of (choose folder with prompt {json.dumps(title)})'],
+            ["osascript", "-e", script, "--", str(title)],
             capture_output=True,
             text=True,
+            timeout=120.0,
         )
         return res.stdout.strip() or None if res.returncode == 0 else None
     try:
@@ -1153,8 +1198,8 @@ def pick_folder(title: str = "Select Folder") -> str | None:
 def save_file_dialog(title: str = "Save File", default_name: str = "untitled.txt") -> str | None:
     """Standalone OS save-file picker helper."""
     if sys.platform == "darwin":
-        script = f'POSIX path of (choose file name with prompt {json.dumps(title)} default name {json.dumps(default_name)})'
-        res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+        script = "on run argv\n  return POSIX path of (choose file name with prompt (item 1 of argv) default name (item 2 of argv))\nend run"
+        res = subprocess.run(["osascript", "-e", script, "--", str(title), str(default_name)], capture_output=True, text=True, timeout=120.0)
         return res.stdout.strip() or None if res.returncode == 0 else None
     try:
         import tkinter as tk

@@ -31,7 +31,7 @@ def _collect_processes(
         raw = sys_tools_engine.run_procs(limit=limit, search=keyword)
         return [{"raw": ln} for ln in raw.splitlines()]
 
-    proc = subprocess.run(["ps", "-axo", "pid,ppid,user,%cpu,%mem,comm"], capture_output=True, text=True)
+    proc = subprocess.run(["ps", "-axo", "pid,ppid,user,%cpu,%mem,comm"], capture_output=True, text=True, timeout=5)
     lines = proc.stdout.splitlines()
     rows: list[dict[str, Any]] = []
     for ln in lines[1:]:

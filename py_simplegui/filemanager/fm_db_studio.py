@@ -13,11 +13,20 @@ import re
 import secrets
 import shutil
 import sqlite3
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any, Optional
 
-from .fm_core import FmContext, absolute_path, assert_creatable, assert_folder
+from .fm_core import (
+    FmContext,
+    absolute_path,
+    assert_creatable,
+    assert_folder,
+    assert_modifiable_target,
+    assert_readable,
+    atomic_write_bytes,
+)
 from .fm_paths import FmError, extension_of
 
 _ENGINES = [
@@ -51,7 +60,7 @@ def _load_db_store(ctx: FmContext) -> dict[str, Any]:
 
 def _save_db_store(ctx: FmContext, data: dict[str, Any]) -> None:
     os.makedirs(ctx.data_dir, exist_ok=True)
-    Path(_db_file(ctx)).write_text(json.dumps(data, indent=2), "utf-8")
+    atomic_write_bytes(_db_file(ctx), json.dumps(data, indent=2).encode("utf-8"), mode=0o600)
 
 
 def _studios_map(ctx: FmContext) -> dict[str, dict[str, Any]]:
@@ -146,8 +155,17 @@ def _op_db_url_parse(_ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _sqlite_ro_connect(path: str, timeout_sec: float = 5.0) -> sqlite3.Connection:
+    real = os.path.realpath(path)
+    uri = Path(real).as_uri() + "?mode=ro"
+    conn = sqlite3.connect(uri, uri=True, timeout=timeout_sec)
+    deadline = time.monotonic() + timeout_sec
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, 10_000)
+    return conn
+
+
 def _inspect_sqlite_db(path: str) -> dict[str, Any]:
-    conn = sqlite3.connect(f"file:{urllib.parse.quote(path)}?mode=ro", uri=True)
+    conn = _sqlite_ro_connect(path)
     try:
         rows = conn.execute("SELECT name, type FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type IN ('table','view') ORDER BY name").fetchall()
         tables = []
@@ -190,10 +208,9 @@ def _op_db_sqlite_check(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
                     is_sql = False
             results.append({"path": p, "sqlite": is_sql})
         return {"results": results}
-    p = absolute_path(ctx, b.get("path"))
-    if not os.path.isfile(p):
-        raise FmError("NOT_FOUND", "SQLite file not found.")
-    head = Path(p).read_bytes()[:16]
+    p = assert_readable(ctx, b.get("path"))
+    with open(p, "rb") as fh:
+        head = fh.read(16)
     valid = head.startswith(b"SQLite format 3\x00")
     return {"path": p, "valid": valid, **(_inspect_sqlite_db(p) if valid else {"tables": []})}
 
@@ -207,9 +224,16 @@ def _op_db_detect(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
         for f in files:
             if extension_of(f) in ("sqlite", "sqlite3", "db", "db3", "s3db"):
                 full = os.path.join(r, f)
-                found.append({"path": full, "name": f, "engine": "sqlite", "size": os.path.getsize(full)})
+                try:
+                    sz = os.path.getsize(full)
+                except OSError:
+                    continue
+                found.append({"path": full, "name": f, "engine": "sqlite", "size": sz})
                 if len(found) >= 100:
+                    dirs[:] = []
                     break
+        if len(found) >= 100:
+            break
     return {
         "enabled": True,
         "autoSave": False,
@@ -243,7 +267,10 @@ def _op_db_studio_start(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
         "state": "running",
         "logs": [f"Started Database Studio session {sid}"],
     }
-    _studios_map(ctx)[sid] = studio
+    studios = _studios_map(ctx)
+    if len(studios) >= 6:
+        studios.pop(next(iter(studios)))
+    studios[sid] = studio
     return {"studio": studio}
 
 
@@ -274,9 +301,10 @@ def _op_db_clone_inspect(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_db_clone_run(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    src = absolute_path(ctx, b.get("source"))
+    src = assert_readable(ctx, b.get("source"))
     dst = absolute_path(ctx, b.get("dest"))
     assert_creatable(ctx, os.path.dirname(dst))
+    assert_modifiable_target(ctx, dst)
     shutil.copy2(src, dst)
     return {"source": src, "dest": dst, "cloned": True}
 
@@ -296,14 +324,42 @@ def _op_db_macros_save(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     return {"macro": saved}
 
 
+_READONLY_PRAGMAS = (
+    "table_info|table_list|index_list|index_info|foreign_key_list|database_list|"
+    "compile_options|page_count|page_size|schema_version|user_version|integrity_check|quick_check"
+)
+
+
+def _op_db_ca_read(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
+    p = assert_readable(ctx, b.get("path"))
+    if os.path.getsize(p) > 1024 * 1024:
+        raise FmError("TOO_BIG", "Certificate file exceeds 1 MiB limit.")
+    return {"path": p, "pem": Path(p).read_text("utf-8", errors="replace")}
+
+
+def _op_db_macros_delete(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
+    store = _load_db_store(ctx)
+    mid = b.get("id")
+    before_len = len(store["macros"])
+    store["macros"] = [m for m in store["macros"] if m.get("id") != mid]
+    _save_db_store(ctx, store)
+    return {"deleted": len(store["macros"]) < before_len}
+
+
 def _op_db_macros_run(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    p = absolute_path(ctx, b.get("path"))
+    p = assert_readable(ctx, b.get("path"))
     sql = str(b.get("sql") or "SELECT sqlite_version() AS version").strip()
-    if not re.match(r"^\s*(SELECT|PRAGMA|EXPLAIN|WITH)\b", sql, re.IGNORECASE):
+    stripped = sql.rstrip("; \t\r\n")
+    if ";" in stripped:
+        raise FmError("BAD_REQUEST", "Only a single read-only SQL statement is allowed.")
+    if re.match(r"^\s*PRAGMA\b", stripped, re.IGNORECASE):
+        if "=" in stripped or not re.match(rf"^\s*PRAGMA\s+(?:{_READONLY_PRAGMAS})\b", stripped, re.IGNORECASE):
+            raise FmError("BAD_REQUEST", "Only read-only PRAGMA statements are allowed.")
+    elif not re.match(r"^\s*(SELECT|EXPLAIN|WITH)\b", stripped, re.IGNORECASE):
         raise FmError("BAD_REQUEST", "Only read-only SQL queries can be executed via db/macros/run.")
-    conn = sqlite3.connect(f"file:{urllib.parse.quote(p)}?mode=ro", uri=True)
+    conn = _sqlite_ro_connect(p)
     try:
-        cur = conn.execute(sql)
+        cur = conn.execute(stripped)
         cols = [d[0] for d in cur.description] if cur.description else []
         rows = [list(r) for r in cur.fetchmany(500)]
         return {"columns": cols, "rows": rows, "count": len(rows)}
@@ -344,7 +400,7 @@ DATABASE_OPERATIONS = {
     "db/test": _op_db_test,
     "db/effective": lambda _c, b: {"effective": b.get("profile") or {}},
     "db/engine/save": lambda _c, b: {"saved": True},
-    "db/ca/read": lambda c, b: {"path": absolute_path(c, b.get("path")), "pem": Path(absolute_path(c, b.get("path"))).read_text("utf-8")},
+    "db/ca/read": _op_db_ca_read,
     "db/sqlite/check": _op_db_sqlite_check,
     "db/detect": _op_db_detect,
     "db/detect/save": lambda _c, _b: {"saved": True},
@@ -369,7 +425,7 @@ DATABASE_OPERATIONS = {
     "db/clone/run": _op_db_clone_run,
     "db/macros/list": _op_db_macros_list,
     "db/macros/save": _op_db_macros_save,
-    "db/macros/delete": lambda c, b: {"deleted": True},
+    "db/macros/delete": _op_db_macros_delete,
     "db/macros/duplicate": _op_db_macros_save,
     "db/macros/validate": lambda _c, b: {"valid": True},
     "db/macros/convert": lambda _c, b: {"sql": str(b.get("sql") or "")},

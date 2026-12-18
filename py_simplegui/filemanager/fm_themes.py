@@ -15,7 +15,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Optional
 
-from .fm_core import FmContext, assert_creatable, absolute_path
+from .fm_core import FmContext, assert_creatable, absolute_path, atomic_write_bytes, safe_save_text
 from .fm_paths import FmError
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
@@ -321,7 +321,9 @@ def _compute_theme_vars(draft: dict[str, Any]) -> dict[str, Any]:
     if fx and isinstance(fx.get("customVars"), dict):
         for k, v in fx["customVars"].items():
             if isinstance(k, str) and re.match(r"^[a-z][a-z0-9-]{0,40}$", k) and isinstance(v, str) and len(v) <= 80:
-                vars_map[k] = v
+                clean_v = re.sub(r"[;{}<>\r\n]|url\(|expression\(", "", v, flags=re.IGNORECASE).strip()
+                if clean_v:
+                    vars_map[k] = clean_v
 
     pairs = [
         ("text-bg", "Body text", text, bg),
@@ -353,6 +355,14 @@ def _compute_theme_vars(draft: dict[str, Any]) -> dict[str, Any]:
     }
     if fx:
         pr, pg, pb = _parse_hex(panel)
+        safe_custom_css = ""
+        if isinstance(fx.get("customCss"), str) and fx["customCss"].strip():
+            safe_custom_css = re.sub(
+                r"</\s*style|@import\b|expression\s*\(|javascript\s*:|behavior\s*:|-moz-binding\s*:",
+                "/* blocked */",
+                fx["customCss"][:8000],
+                flags=re.IGNORECASE,
+            )
         out["effects"] = {
             "css": f"--fx-glass-bg: rgba({pr}, {pg}, {pb}, 0.85); --fx-glass-alpha: 0.85;",
             "attrs": {
@@ -361,7 +371,7 @@ def _compute_theme_vars(draft: dict[str, Any]) -> dict[str, Any]:
                 "data-fx-glow": str(fx.get("glow", "none")),
                 "data-fx-border": str(fx.get("border", "flat")),
             },
-            **({"customCss": str(fx["customCss"])[:8000]} if isinstance(fx.get("customCss"), str) and fx["customCss"].strip() else {}),
+            **({"customCss": safe_custom_css} if safe_custom_css.strip() else {}),
         }
     return out
 
@@ -464,14 +474,7 @@ def load_custom_themes(ctx: FmContext) -> list[dict[str, Any]]:
 
 def _write_custom_themes(ctx: FmContext, items: list[dict[str, Any]]) -> None:
     os.makedirs(ctx.data_dir, exist_ok=True)
-    target = _custom_file(ctx)
-    tmp = f"{target}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        os.write(fd, json.dumps({"version": 1, "themes": items}, indent=2).encode("utf-8"))
-    finally:
-        os.close(fd)
-    os.replace(tmp, target)
+    atomic_write_bytes(_custom_file(ctx), json.dumps({"version": 1, "themes": items}, indent=2).encode("utf-8"), mode=0o600)
 
 
 def _custom_summary(t: dict[str, Any]) -> dict[str, Any]:
@@ -507,14 +510,27 @@ def _encode_share(prefix: str, payload: Any) -> str:
     return f"{prefix}{b64}"
 
 
+def _decompress_bounded(raw: bytes, wbits: int, limit: int = MAX_PACK_IMPORT_BYTES) -> bytes:
+    dec = zlib.decompressobj(wbits)
+    out = dec.decompress(raw, limit + 1)
+    if len(out) > limit or dec.unconsumed_tail:
+        raise FmError("TOO_BIG", "Share code expands past maximum size limit.")
+    out += dec.flush()
+    if len(out) > limit:
+        raise FmError("TOO_BIG", "Share code expands past maximum size limit.")
+    return out
+
+
 def _decode_share(prefix: str, text: str) -> Any:
     token = text.strip()[len(prefix) :].strip()
+    if len(token) > MAX_PACK_IMPORT_BYTES:
+        raise FmError("TOO_BIG", "Share code is too large.")
     pad = "=" * ((4 - len(token) % 4) % 4)
     raw = base64.urlsafe_b64decode(token + pad)
     try:
-        return json.loads(zlib.decompress(raw).decode("utf-8"))
+        return json.loads(_decompress_bounded(raw, zlib.MAX_WBITS).decode("utf-8"))
     except zlib.error:
-        return json.loads(zlib.decompress(raw, wbits=-zlib.MAX_WBITS).decode("utf-8"))
+        return json.loads(_decompress_bounded(raw, -zlib.MAX_WBITS).decode("utf-8"))
 
 
 def _export_theme_text(draft: dict[str, Any]) -> str:
@@ -784,12 +800,10 @@ def _op_themes_custom_export_pack(ctx: FmContext, b: dict[str, Any]) -> dict[str
 
 
 def _op_themes_custom_save_file(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    target = absolute_path(ctx, b.get("path"))
     content = b.get("content")
     if not isinstance(content, str) or not content.strip():
         raise FmError("BAD_REQUEST", "Nothing to save.")
-    assert_creatable(ctx, os.path.dirname(target))
-    Path(target).write_text(content, "utf-8")
+    target = safe_save_text(ctx, b.get("path"), content, mode=0o644)
     return {"path": target, "bytes": len(content.encode("utf-8"))}
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -95,12 +96,14 @@ def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["SG_OUT_DIR"] = str(OUT_DIR)
+    bun_bin = shutil.which("bun") or "/opt/homebrew/bin/bun"
     proc = subprocess.run(
-        ["/opt/homebrew/bin/bun", "-e", BUN_SCRIPT],
+        [bun_bin, "-e", BUN_SCRIPT],
         cwd=str(BUN_STUDIO_ROOT),
         env=env,
         capture_output=True,
         text=True,
+        timeout=60,
     )
     if proc.returncode != 0:
         raise RuntimeError(f"Bun failed ({proc.returncode}): {proc.stderr}\n{proc.stdout}")

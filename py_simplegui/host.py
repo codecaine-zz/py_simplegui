@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import queue
+import re
+import secrets
 import threading
 import urllib.parse
 import webbrowser
@@ -13,6 +16,44 @@ import socketserver
 from typing import Any, Callable
 
 MAX_HOST_MESSAGE: int = 8 * 1024 * 1024
+
+_HOST_RE = re.compile(r"^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?$", re.IGNORECASE)
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1"})
+
+
+def _extract_loopback_host(raw_host: str) -> str | None:
+    host = (raw_host or "").strip().lower()
+    if not host:
+        return None
+    m = _HOST_RE.match(host)
+    if not m:
+        return None
+    hn, port_str = m.group(1), m.group(2)
+    if port_str is not None:
+        port_num = int(port_str)
+        if port_num < 1 or port_num > 65535:
+            return None
+    bare = hn[1:-1] if (hn.startswith("[") and hn.endswith("]")) else hn
+    if bare in _LOOPBACK_HOSTS:
+        return host
+    return None
+
+
+def _guard_local_request(headers: Any, method: str, req_path: str) -> tuple[int, str] | None:
+    raw_host = headers.get("Host") or ""
+    host = _extract_loopback_host(raw_host)
+    if not host:
+        return (403, "Forbidden: non-loopback Host header")
+    origin = headers.get("Origin")
+    if origin:
+        expected = f"http://{host}"
+        if origin.strip().lower() != expected:
+            return (403, "Forbidden: cross-origin request blocked")
+    fetch_site = (headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if fetch_site in ("cross-site", "same-site"):
+        if method not in ("GET", "HEAD") or req_path.startswith("/__sg_"):
+            return (403, "Forbidden: cross-site request blocked")
+    return None
 
 
 class _FastThreadingHTTPServer(ThreadingHTTPServer):
@@ -94,9 +135,17 @@ class HostedHub:
         with self._lock:
             if len(self._open) >= self.max_open:
                 raise RuntimeError("Too many hosted sessions open; close one first.")
-        session = HostedSession(key)
-        win = factory()
-        win._attach_hosted_session(session)
+            session = HostedSession(key)
+            # Reserve slot atomically before invoking factory()
+            self._open[key] = (session, None)
+        try:
+            win = factory()
+            win._attach_hosted_session(session)
+        except Exception:
+            with self._lock:
+                self._open.pop(key, None)
+            session.close()
+            raise
         with self._lock:
             self._open[key] = (session, win)
         return session
@@ -132,35 +181,76 @@ class BrowserHostServer:
     def __init__(self, window: Any, host: str = "127.0.0.1", port: int = 0) -> None:
         self.window = window
         self.host = host
+        self.token = secrets.token_urlsafe(24)
         self.session = HostedSession(window.get_app_id())
         self._stop_event = threading.Event()
+        self._render_lock = threading.Lock()
 
         parent = self
 
         class _Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
+            def setup(self) -> None:
+                super().setup()
+                try:
+                    self.request.settimeout(30.0)
+                except OSError:
+                    pass
+
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return
 
-            def _send_bytes(self, status: int, content_type: str, body: bytes) -> None:
+            def _send_bytes(
+                self,
+                status: int,
+                content_type: str,
+                body: bytes,
+                extra_headers: dict[str, str] | None = None,
+            ) -> None:
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                if extra_headers:
+                    for k, v in extra_headers.items():
+                        self.send_header(k, v)
                 self.end_headers()
-                self.wfile.write(body)
+                if body:
+                    self.wfile.write(body)
+
+            def _token_ok(self, given: str | None) -> bool:
+                return isinstance(given, str) and hmac.compare_digest(given, parent.token)
 
             def do_GET(self) -> None:  # noqa: N802
                 parsed = urllib.parse.urlparse(self.path)
+                blocked = _guard_local_request(self.headers, "GET", parsed.path)
+                if blocked:
+                    self._send_bytes(blocked[0], "text/plain; charset=utf-8", blocked[1].encode("utf-8"))
+                    return
+                if parsed.path == "/favicon.ico":
+                    self._send_bytes(204, "image/x-icon", b"")
+                    return
                 if parsed.path == "/__sg_health":
                     self._send_bytes(200, "application/json", b'{"ok":true}')
                     return
                 if parsed.path == "/__sg_events":
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    if not self._token_ok(qs.get("token", [""])[0]):
+                        self._send_bytes(401, "application/json", b'{"ok":false,"error":"unauthorized"}')
+                        return
+                    try:
+                        self.request.settimeout(None)
+                    except OSError:
+                        pass
+                    self.close_connection = True
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-cache")
-                    self.send_header("Connection", "keep-alive")
+                    self.send_header("Connection", "close")
+                    self.send_header("X-Content-Type-Options", "nosniff")
                     self.end_headers()
                     q = parent.session.subscribe()
                     try:
@@ -184,25 +274,63 @@ class BrowserHostServer:
                     return
 
                 qs = urllib.parse.parse_qs(parsed.query)
-                if qs.get("demo", [""])[0] in ("1", "true"):
-                    os.environ["SCREENSHOT_MODE"] = "1"
+                demo_flag = qs.get("demo", [""])[0] in ("1", "true")
                 theme_override = qs.get("theme", [""])[0]
-                if theme_override:
-                    parent.window.set_theme(theme_override, persist=False)
-                html_str = parent.window.generate_html(hosted_mode=True)
+                with parent._render_lock:
+                    prev_theme = parent.window.theme
+                    prev_shot = os.environ.get("SCREENSHOT_MODE")
+                    try:
+                        if demo_flag:
+                            os.environ["SCREENSHOT_MODE"] = "1"
+                        if theme_override:
+                            parent.window.set_theme(theme_override, persist=False)
+                        html_str = parent.window.generate_html(hosted_mode=True, host_token=parent.token)
+                    finally:
+                        if demo_flag:
+                            if prev_shot is None:
+                                os.environ.pop("SCREENSHOT_MODE", None)
+                            else:
+                                os.environ["SCREENSHOT_MODE"] = prev_shot
+                        if theme_override:
+                            parent.window.theme = prev_theme
                 self._send_bytes(200, "text/html; charset=utf-8", html_str.encode("utf-8"))
 
             def do_POST(self) -> None:  # noqa: N802
                 parsed = urllib.parse.urlparse(self.path)
+                blocked = _guard_local_request(self.headers, "POST", parsed.path)
+                if blocked:
+                    self._send_bytes(blocked[0], "text/plain; charset=utf-8", blocked[1].encode("utf-8"))
+                    return
                 if parsed.path != "/__sg_rpc":
                     self._send_bytes(404, "application/json", b'{"error":"not_found"}')
                     return
-                length = int(self.headers.get("Content-Length", "0") or 0)
+                if not self._token_ok(self.headers.get("X-SG-Token")):
+                    self._send_bytes(401, "application/json", b'{"ok":false,"error":"unauthorized"}')
+                    return
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                if not ctype.startswith("application/json"):
+                    self._send_bytes(415, "application/json", b'{"ok":false,"error":"unsupported_media_type"}')
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0") or 0)
+                except ValueError:
+                    self._send_bytes(400, "application/json", b'{"ok":false,"error":"invalid_content_length"}')
+                    return
+                if length < 0:
+                    self._send_bytes(400, "application/json", b'{"ok":false,"error":"invalid_content_length"}')
+                    return
+                if length > MAX_HOST_MESSAGE:
+                    self._send_bytes(413, "application/json", b'{"ok":false,"error":"payload_too_large"}')
+                    return
                 raw = self.rfile.read(length) if length > 0 else b"{}"
                 try:
                     req = json.loads(raw.decode("utf-8"))
+                    if not isinstance(req, dict):
+                        raise ValueError("JSON body must be an object")
                     method = str(req.get("name", ""))
                     args = req.get("args") or []
+                    if not isinstance(args, list):
+                        args = [args]
                     res = parent.window._dispatch_ipc(method, args)
                     body = json.dumps(
                         {"ok": True, "v": res},
@@ -243,6 +371,11 @@ class BrowserHostServer:
         self._stop_event.set()
         self.session.close()
         try:
+            if hasattr(self.window, "_handle_close"):
+                self.window._handle_close()
+        except Exception:
+            pass
+        try:
             self._httpd.shutdown()
             self._httpd.server_close()
         except Exception:
@@ -262,7 +395,8 @@ def hosted_page(window_or_html: Any, base_url: str = "") -> str:
         return str(window_or_html.generate_html(hosted_mode=True))
     raw = getattr(window_or_html, "html", None)
     html_str = str(raw if raw is not None else window_or_html)
-    script = f'<script>window.__SG_BASE_URL={json.dumps(str(base_url))};</script>'
+    safe_base = json.dumps(str(base_url), ensure_ascii=False).replace("<", "\\u003c").replace(">", "\\u003e")
+    script = f'<script>window.__SG_BASE_URL={safe_base};</script>'
     if "<head>" in html_str:
         return html_str.replace("<head>", f"<head>{script}", 1)
     if "<html>" in html_str:

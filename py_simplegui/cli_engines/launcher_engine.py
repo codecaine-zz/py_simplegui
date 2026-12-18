@@ -49,7 +49,9 @@ def toggle_favorite(app_id: str) -> bool:
     else:
         favs.add(app_id)
         is_fav = True
-    _favorites_file().write_text(json.dumps(sorted(favs), indent=2), encoding="utf-8")
+    from ..filemanager.fm_core import atomic_write_bytes
+
+    atomic_write_bytes(str(_favorites_file()), json.dumps(sorted(favs), indent=2).encode("utf-8"), mode=0o600)
     return is_fav
 
 
@@ -99,8 +101,9 @@ def scan_all_applications(root_override: str | None = None) -> dict[str, Any]:
 def launch_application(app_or_path: DetectedApp | str, args: list[str] | None = None) -> dict[str, Any]:
     target = app_or_path.path if isinstance(app_or_path, DetectedApp) else str(app_or_path)
     p = Path(target)
-    if not p.exists():
+    if not p.is_file():
         return {"ok": False, "error": f"Application not found: {target}"}
-    cmd = [sys.executable, str(p), *(args or [])]
-    proc = subprocess.Popen(cmd)
+    safe_args = [str(a) for a in (args or []) if "\0" not in str(a)]
+    cmd = [sys.executable, str(p), *safe_args]
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, start_new_session=True)
     return {"ok": True, "pid": proc.pid, "path": str(p)}

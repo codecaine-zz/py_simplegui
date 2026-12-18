@@ -109,7 +109,8 @@ def generate_python_code(form_spec: dict[str, Any]) -> str:
         elif ctype == "button":
             variant = c.get("variant")
             v_arg = f", opts={{'variant': {variant!r}}}" if variant else ""
-            lines.append(f"win.add_button({c.get('text', 'Click Me')!r}, lambda w: w.toast('Clicked {cid}'){v_arg}).id({cid!r}){w_chain}")
+            toast_msg = f"Clicked {cid}"
+            lines.append(f"win.add_button({c.get('text', 'Click Me')!r}, lambda w: w.toast({toast_msg!r}){v_arg}).id({cid!r}){w_chain}")
         elif ctype == "form_field":
             lines.append(f"win.add_form_field({c.get('label', 'Field:')!r}, {cid!r}, {c.get('value', '')!r}, {c.get('placeholder', '')!r})")
         elif ctype == "form_dropdown":
@@ -162,9 +163,9 @@ def _render_preview_markup(form_spec: dict[str, Any]) -> str:
             chk = "checked" if c.get("checked") else ""
             rows_html.append(f'<label class="sg-check-wrap"><input type="checkbox" {chk}><span>{lbl}</span></label>')
         elif ctype == "slider":
-            rows_html.append(f'<div style="display:flex;align-items:center;gap:8px;"><span style="width:110px;font-size:12px;">{text}</span><input type="range" value="{c.get("value", 50)}" style="flex:1;"></div>')
+            rows_html.append(f'<div style="display:flex;align-items:center;gap:8px;"><span style="width:110px;font-size:12px;">{text}</span><input type="range" value="{_html.escape(str(c.get("value", 50)), quote=True)}" style="flex:1;"></div>')
         elif ctype == "form_progress":
-            rows_html.append(f'<div style="display:flex;align-items:center;gap:8px;"><span style="width:110px;font-size:12px;">{text}</span><progress max="{c.get("max_value", 100)}" value="{c.get("value", 50)}" style="flex:1;"></progress></div>')
+            rows_html.append(f'<div style="display:flex;align-items:center;gap:8px;"><span style="width:110px;font-size:12px;">{text}</span><progress max="{_html.escape(str(c.get("max_value", 100)), quote=True)}" value="{_html.escape(str(c.get("value", 50)), quote=True)}" style="flex:1;"></progress></div>')
         elif ctype == "button":
             rows_html.append(f'<div><button type="button" class="sg-btn">{text or "Button"}</button></div>')
         elif ctype == "table":

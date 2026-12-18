@@ -63,10 +63,13 @@ def main(argv: list[str] | None = None) -> int:
         if not url:
             app.error("Please provide a media URL with -u <url> when using --run.")
             return 1
+        if not url.lower().startswith(("http://", "https://")):
+            app.error("Only http:// and https:// media URLs are allowed.")
+            return 1
         if not yt_dlp_bin:
             app.warn("Optional 'yt-dlp' binary not found in PATH. Install yt-dlp to download streams.")
             return 1
-        proc = subprocess.run([yt_dlp_bin, *fmt_args, url], capture_output=False)
+        proc = subprocess.run([yt_dlp_bin, *fmt_args, "--", url], capture_output=False, timeout=600)
         return int(proc.returncode)
 
     return 0

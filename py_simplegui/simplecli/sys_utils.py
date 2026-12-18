@@ -351,17 +351,22 @@ class Sys:
     file_metadata = fileMetadata
 
     @staticmethod
-    def findFiles(root_dir: str, pattern: str | re.Pattern[str] | None = None) -> list[str]:
+    def findFiles(root_dir: str, pattern: str | re.Pattern[str] | None = None, *, max_results: int = 50_000) -> list[str]:
         root = Sys.expandTilde(root_dir)
         if not os.path.exists(root):
             return []
-        rx = re.compile(pattern) if isinstance(pattern, str) else pattern
+        try:
+            rx = re.compile(pattern) if isinstance(pattern, str) else pattern
+        except re.error as exc:
+            raise ValueError(f"Invalid pattern regex: {exc}") from exc
         results: list[str] = []
         for dirpath, _, filenames in os.walk(root):
             for fn in filenames:
                 full = os.path.join(dirpath, fn)
                 if rx is None or rx.search(fn) or rx.search(full):
                     results.append(full)
+                    if len(results) >= max_results:
+                        return results
         return results
 
     find_files = findFiles
@@ -482,7 +487,11 @@ class Sys:
 
     @staticmethod
     def portScan(host: str, start_port: int, end_port: int, timeout_ms: int = 600) -> list[int]:
-        ports = list(range(int(start_port), int(end_port) + 1))
+        s_p = max(1, min(65535, int(start_port)))
+        e_p = max(s_p, min(65535, int(end_port)))
+        if e_p - s_p > 2048:
+            e_p = s_p + 2048
+        ports = list(range(s_p, e_p + 1))
         open_ports: list[int] = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
             futs = {pool.submit(Sys.checkPort, host, p, timeout_ms): p for p in ports}
@@ -501,11 +510,12 @@ class Sys:
     def notify(title: str, message: str, sound: bool = True) -> None:
         p = Sys.osPlatform()
         if p == "darwin":
-            esc = lambda s: str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ")
-            snd = ' sound name "default"' if sound else ""
-            script = f'display notification "{esc(message)}" with title "{esc(title)}"{snd}'
+            if sound:
+                script = 'on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv) sound name "default"\nend run'
+            else:
+                script = 'on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run'
             try:
-                subprocess.run(["osascript", "-e", script], capture_output=True, timeout=3)
+                subprocess.run(["osascript", "-e", script, str(title), str(message)], capture_output=True, timeout=3)
             except Exception:
                 pass
         elif p == "linux":
@@ -528,13 +538,25 @@ class Sys:
                 args.extend(["-r", str(round(rate))])
             args.extend(["--", clean])
             try:
-                subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(
+                    args,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
             except Exception:
                 pass
         elif p == "linux":
             bin_name = "spd-say" if shutil.which("spd-say") else "espeak"
             try:
-                subprocess.Popen([bin_name, "--", clean], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                subprocess.Popen(
+                    [bin_name, "--", clean],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
             except Exception:
                 pass
 

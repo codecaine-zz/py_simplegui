@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 import threading
@@ -181,6 +182,7 @@ class SimpleWindow(_SimpleWindowParityMixin):
         self._timers: dict[str, threading.Event] = {}
         self._undo_controller: UndoRedoController | None = None
         self._lifecycle_handlers: dict[str, list[Callable[..., Any]]] = {}
+        self._state_lock = threading.RLock()
         self._close_lock = threading.Lock()
         self._closed_once = False
 
@@ -335,7 +337,7 @@ class SimpleWindow(_SimpleWindowParityMixin):
         if self._container_stack and self._container_stack[-1]["type"] == "row":
             row = self._container_stack.pop()
             cur = self._current_container()
-            if cur and cur["type"] == "card":
+            if cur and cur["type"] in ("card", "grid"):
                 cur["children"].append({"kind": "row", "controls": row["controls"]})
             elif cur and cur["type"] == "tab_panel":
                 cur["sections"].append(row)
@@ -553,11 +555,20 @@ class SimpleWindow(_SimpleWindowParityMixin):
             elif c["type"] == "tab_panel":
                 _rename_in_sections(c.get("sections", []))
 
-        # Move registered event handlers
-        for evt in ("onclick", "onchange", "ondoubleclick", "onrightclick", "onenter", "onhover", "onhoverexit", "onselectionchange", "ontabclose", "oncardmove"):
-            old_key = f"{old_id}:{evt}"
-            if old_key in self._event_handlers:
-                self._event_handlers[f"{new_id}:{evt}"] = self._event_handlers.pop(old_key)
+        # Move all registered event handlers & state bindings
+        prefix = f"{old_id}:"
+        for k in list(self._event_handlers.keys()):
+            if k.startswith(prefix):
+                evt = k[len(prefix):]
+                self._event_handlers[f"{new_id}:{evt}"] = self._event_handlers.pop(k)
+        if old_id in self._control_to_state:
+            sk = self._control_to_state.pop(old_id)
+            self._control_to_state[new_id] = sk
+            bound = self._state_bindings.get(sk)
+            if isinstance(bound, list):
+                self._state_bindings[sk] = [new_id if x == old_id else x for x in bound]
+            elif bound == old_id:
+                self._state_bindings[sk] = new_id
 
     def find_control(self, control_id: str) -> dict[str, Any] | None:
         if not control_id:
@@ -1463,6 +1474,7 @@ class SimpleWindow(_SimpleWindowParityMixin):
         spec = self.find_control(control_id)
         if spec:
             spec["rows"] = list(rows)
+            spec["_all_rows"] = list(rows)
         self._push_dom_update(control_id, {"tableRows": list(rows)})
         return self
 
@@ -1472,6 +1484,7 @@ class SimpleWindow(_SimpleWindowParityMixin):
             rows = list(spec.get("rows") or [])
             rows.append(list(row))
             spec["rows"] = rows
+            spec["_all_rows"] = list(rows)
             self._push_dom_update(control_id, {"tableRows": rows})
         return self
 
@@ -1487,6 +1500,8 @@ class SimpleWindow(_SimpleWindowParityMixin):
         if spec:
             items = list(spec.get("items") or [])
             items.insert(0, item)
+            if len(items) > 1000:
+                items = items[:1000]
             spec["items"] = items
         self._push_dom_update(control_id, {"activityItem": item})
         return self
@@ -1496,7 +1511,10 @@ class SimpleWindow(_SimpleWindowParityMixin):
         msg = {"id": mid, "role": role, "content": content}
         spec = self.find_control(control_id)
         if spec:
-            spec.setdefault("messages", []).append(msg)
+            msgs = spec.setdefault("messages", [])
+            msgs.append(msg)
+            if len(msgs) > 1000:
+                del msgs[:-1000]
         self._push_dom_update(control_id, {"chatMessage": msg})
         return mid
 
@@ -1519,6 +1537,8 @@ class SimpleWindow(_SimpleWindowParityMixin):
         if spec:
             lines = list(spec.get("lines") or [])
             lines.append(line)
+            if len(lines) > 2000:
+                lines = lines[-2000:]
             spec["lines"] = lines
             self._push_dom_update(control_id, {"text": "\n".join(lines)})
         return self
@@ -1527,12 +1547,15 @@ class SimpleWindow(_SimpleWindowParityMixin):
     # Reactive State Store & Two-Way Binding
     # ------------------------------------------------------------------
     def set_state(self, key: str, value: Any) -> SimpleWindow:
-        self.state_store[key] = value
-        if key in self._state_bindings:
-            cid = self._state_bindings[key]
+        with self._state_lock:
+            self.state_store[key] = value
+            bound = self._state_bindings.get(key)
+            cids = list(bound) if isinstance(bound, list) else ([bound] if bound else [])
+            listeners = list(self._state_listeners.get(key, []))
+        for cid in cids:
             if self.get_value(cid) != value:
                 self.set_value(cid, value)
-        for cb in self._state_listeners.get(key, []):
+        for cb in listeners:
             invoke_callback(cb, self, value)
         return self
 
@@ -1606,8 +1629,16 @@ class SimpleWindow(_SimpleWindowParityMixin):
         return self
 
     def bind_state(self, control_id: str, state_key: str) -> SimpleWindow:
-        self._state_bindings[state_key] = control_id
-        self._control_to_state[control_id] = state_key
+        with self._state_lock:
+            existing = self._state_bindings.get(state_key)
+            if isinstance(existing, list):
+                if control_id not in existing:
+                    existing.append(control_id)
+            elif existing and existing != control_id:
+                self._state_bindings[state_key] = [existing, control_id]
+            else:
+                self._state_bindings[state_key] = [control_id]
+            self._control_to_state[control_id] = state_key
         if state_key in self.state_store:
             self.set_value(control_id, self.state_store[state_key])
         else:
@@ -1671,11 +1702,21 @@ class SimpleWindow(_SimpleWindowParityMixin):
             spec = self.find_control(cid)
             if spec and should_persist_control(spec):
                 persisted_values[cid] = val
+        persisted_state: dict[str, Any] = {}
+        for sk, sval in self.state_store.items():
+            sk_low = str(sk).lower()
+            if any(h in sk_low for h in _SENSITIVE_HINTS) or any(h in sk_low for h in _LOG_HINTS):
+                continue
+            bound = self._state_bindings.get(sk)
+            cids = list(bound) if isinstance(bound, list) else ([bound] if bound else [])
+            if any((spec := self.find_control(cid)) is not None and not should_persist_control(spec) for cid in cids):
+                continue
+            persisted_state[sk] = sval
         payload = {
             "width": self.width,
             "height": self.height,
             "theme": self.theme,
-            "state": self.state_store,
+            "state": persisted_state,
             "values": persisted_values,
         }
         return save_state_to_file(target, payload)
@@ -1878,20 +1919,40 @@ class SimpleWindow(_SimpleWindowParityMixin):
         self,
         control_ids: list[str],
         busy_message: str,
-        fn: Callable[[SimpleWindow, Callable[[str], None]], Any],
+        fn: Callable[..., Any],
     ) -> None:
         prev_status = self.get_text("lblStatus") if self.has_control("lblStatus") else ""
         self.disable_controls(control_ids)
         self.set_status(busy_message)
+        done_lock = threading.Lock()
+        done_called = False
 
         def _done(final_msg: str | None = None) -> None:
+            nonlocal done_called
+            with done_lock:
+                if done_called:
+                    return
+                done_called = True
             self.enable_controls(control_ids)
             self.set_status(final_msg if final_msg is not None else prev_status)
+
+        accepts_done = False
+        try:
+            sig = inspect.signature(fn)
+            params = [
+                p
+                for p in sig.parameters.values()
+                if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+            accepts_done = has_varargs or len(params) >= 2
+        except (ValueError, TypeError):
+            accepts_done = True
 
         def _worker() -> None:
             try:
                 res = invoke_callback(fn, self, _done)
-                if res is not None and not callable(res):
+                if not accepts_done or (res is not None and not callable(res)):
                     _done(None)
             except Exception as exc:
                 _done(f"Error: {exc}")
@@ -1962,8 +2023,8 @@ class SimpleWindow(_SimpleWindowParityMixin):
     # ------------------------------------------------------------------
     # HTML Generation, Live JS Push, Native pywebview & Hosted Mode
     # ------------------------------------------------------------------
-    def generate_html(self, hosted_mode: bool = False) -> str:
-        return generate_window_html(self, hosted_mode=hosted_mode)
+    def generate_html(self, hosted_mode: bool = False, host_token: str | None = None) -> str:
+        return generate_window_html(self, hosted_mode=hosted_mode, host_token=host_token)
 
     def eval_js(self, code: str) -> Any:
         if self._hosted_session is not None:
@@ -1989,6 +2050,7 @@ class SimpleWindow(_SimpleWindowParityMixin):
         self.is_window_running = True
 
     def serve(self, host: str = "127.0.0.1", port: int = 0, open_browser: bool = False, block: bool = True) -> BrowserHostServer:
+        self._closed_once = False
         if self.auto_save_state:
             self.restore_app_form_state()
         server = BrowserHostServer(self, host=host, port=port)
@@ -2000,10 +2062,10 @@ class SimpleWindow(_SimpleWindowParityMixin):
             if self._closed_once:
                 return
             self._closed_once = True
+        self.dialogs.cancel_all_pending()
         self.is_window_running = False
         for tid in list(self._timers.keys()):
             self.remove_timer(tid)
-        self.dialogs.cancel_all_pending()
         for w in getattr(self, "_watchers", []):
             try:
                 w.stop()

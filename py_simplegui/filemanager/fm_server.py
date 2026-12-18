@@ -27,6 +27,7 @@ import stat
 import threading
 import time
 import urllib.parse
+import zlib
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -179,7 +180,6 @@ def get_file_manager_assets_dir() -> Path:
     candidates = [
         _PKG_RESOURCES / "file_manager",
         Path.cwd() / "resources" / "file_manager",
-        Path("/Users/codecaine/bun_rad_studio/resources/file_manager"),
     ]
     for c in candidates:
         if (c / "index.html").is_file():
@@ -407,19 +407,38 @@ def _embedded_csp(app: dict[str, Any], host: str) -> str:
     ])
 
 
+def _strip_host_port(raw_host: str) -> str:
+    host = raw_host.strip().lower()
+    if host.startswith("["):
+        m = re.match(r"^\[([^\]]+)\](?::\d+)?$", host)
+        return m.group(1) if m else host
+    if host.count(":") == 1:
+        return host.split(":", 1)[0]
+    return host
+
+
 def _extract_loopback_host(raw_host: str) -> Optional[str]:
     host = raw_host.strip().lower()
     if not host:
         return None
+    port_str: Optional[str] = None
     if host.startswith("["):
         m = re.match(r"^\[([^\]]+)\](?::(\d+))?$", host)
         if not m:
             return None
-        hn = m.group(1)
+        hn, port_str = m.group(1), m.group(2)
+    elif host.count(":") == 1:
+        hn, port_str = host.split(":", 1)
     elif host.count(":") > 1:
         hn = host
     else:
-        hn = host.split(":", 1)[0]
+        hn = host
+    if port_str is not None:
+        if not port_str.isdigit():
+            return None
+        port_num = int(port_str)
+        if port_num < 1 or port_num > 65535:
+            return None
     if hn in ("127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1", "::ffff:127.0.0.1"):
         return host
     return None
@@ -509,6 +528,13 @@ class FileManagerServer:
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
 
+            def setup(self) -> None:
+                try:
+                    self.request.settimeout(30)
+                except Exception:
+                    pass
+                super().setup()
+
             def log_message(self, fmt: str, *args: Any) -> None:
                 pass
 
@@ -556,15 +582,19 @@ class FileManagerServer:
                 st = file_path.stat()
                 key = str(file_path)
                 with server_ref._cache_lock:
-                    entry = server_ref._static_cache.get(key)
-                    if not entry or entry["mtime"] != st.st_mtime_ns or entry["size"] != st.st_size:
-                        raw = file_path.read_bytes()
-                        etag = '"' + hashlib.sha256(raw).hexdigest()[:24] + '"'
-                        gz = gzip.compress(raw) if compressible and len(raw) >= 256 else None
-                        entry = {"mtime": st.st_mtime_ns, "size": st.st_size, "etag": etag, "raw": raw, "gzip": gz}
+                    cached = server_ref._static_cache.get(key)
+                if not cached or cached["mtime"] != st.st_mtime_ns or cached["size"] != st.st_size:
+                    raw = file_path.read_bytes()
+                    etag = '"' + hashlib.sha256(raw).hexdigest()[:24] + '"'
+                    gz = gzip.compress(raw) if compressible and len(raw) >= 256 else None
+                    new_entry = {"mtime": st.st_mtime_ns, "size": st.st_size, "etag": etag, "raw": raw, "gzip": gz}
+                    with server_ref._cache_lock:
                         if len(server_ref._static_cache) >= 400:
                             server_ref._static_cache.pop(next(iter(server_ref._static_cache)))
-                        server_ref._static_cache[key] = entry
+                        server_ref._static_cache[key] = new_entry
+                    entry = new_entry
+                else:
+                    entry = cached
 
                 base_hdrs = {
                     "Content-Security-Policy": _BASE_CSP,
@@ -587,6 +617,19 @@ class FileManagerServer:
 
             def _serve_embedded(self, app_id: str, rel: str, host_hdr: str, qs: dict[str, list[str]]) -> None:
                 if app_id == "dbstudio":
+                    tok = qs.get("token", [""])[0]
+                    if tok and not self._token_ok(tok):
+                        self._send_bytes(403, b"Forbidden", "text/plain")
+                        return
+                    if (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site":
+                        self._send_bytes(403, b"Forbidden", "text/plain")
+                        return
+                    ref = self.headers.get("Referer") or ""
+                    if ref:
+                        ref_host = urllib.parse.urlparse(ref).netloc
+                        if not _extract_loopback_host(ref_host):
+                            self._send_bytes(403, b"Forbidden", "text/plain")
+                            return
                     html_doc = studio_frame_html(server_ref.context, rel.rstrip("/"))
                     if not html_doc:
                         self._send_bytes(404, b"Not Found", "text/plain")
@@ -693,15 +736,14 @@ class FileManagerServer:
                     self._serve_file_ranged(real, st.st_size, media, {**preview_hdrs, "Cache-Control": "private, max-age=3600"})
                     return
 
+                if st.st_size > MAX_RAW_BYTES:
+                    self._send_json(413, {"ok": False, "error": {"code": "TOO_BIG", "message": "That file is too big to preview."}})
+                    return
                 if font_mime:
-                    self._send_bytes(200, Path(real).read_bytes(), font_mime, preview_hdrs)
+                    self._stream_file_range(real, 200, 0, st.st_size, font_mime, preview_hdrs)
                     return
                 if lyrics or subtitle:
-                    self._send_bytes(200, Path(real).read_bytes(), "text/plain; charset=utf-8", preview_hdrs)
-                    return
-
-                if st.st_size > MAX_RAW_BYTES:
-                    self._send_json(413, {"ok": False, "error": {"code": "TOO_BIG", "message": "That picture is too big to preview."}})
+                    self._stream_file_range(real, 200, 0, st.st_size, "text/plain; charset=utf-8", preview_hdrs)
                     return
                 if convert_img:
                     png = image_preview_for(server_ref.context, fpath)
@@ -711,15 +753,43 @@ class FileManagerServer:
                     self._send_bytes(200, Path(png).read_bytes(), "image/png", preview_hdrs)
                     return
                 if ext == "svgz":
-                    raw_svg = gzip.decompress(Path(real).read_bytes())
+                    compressed = Path(real).read_bytes()
+                    dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+                    max_svgz_out = 10 * 1024 * 1024
+                    raw_svg = dec.decompress(compressed, max_svgz_out + 1)
+                    if len(raw_svg) > max_svgz_out or dec.unconsumed_tail:
+                        self._send_json(413, {"ok": False, "error": {"code": "TOO_BIG", "message": "Compressed SVG exceeds maximum allowed size."}})
+                        return
+                    raw_svg = raw_svg + dec.flush()
                     self._send_bytes(200, raw_svg, "image/svg+xml", preview_hdrs)
                     return
-                self._send_bytes(200, Path(real).read_bytes(), picture or "application/octet-stream", preview_hdrs)
+                self._stream_file_range(real, 200, 0, st.st_size, picture or "application/octet-stream", preview_hdrs)
 
-            def _serve_file_ranged(self, real_path: str, size: int, content_type: str, extra: dict[str, str]) -> None:
+            def _stream_file_range(self, real_path: str, status: int, start: int, length: int, content_type: str, extra: dict[str, str], *, head_only: bool = False) -> None:
+                self.send_response(status)
+                self._send_headers_std({
+                    "Content-Type": content_type,
+                    "Content-Length": str(length),
+                    **extra,
+                })
+                self.end_headers()
+                if head_only or length <= 0:
+                    return
+                remaining = length
+                with open(real_path, "rb") as f:
+                    if start:
+                        f.seek(start)
+                    while remaining > 0:
+                        chunk = f.read(min(65536, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+
+            def _serve_file_ranged(self, real_path: str, size: int, content_type: str, extra: dict[str, str], *, head_only: bool = False) -> None:
                 rng = self.headers.get("Range")
                 if not rng:
-                    self._send_bytes(200, Path(real_path).read_bytes(), content_type, {**extra, "Accept-Ranges": "bytes"})
+                    self._stream_file_range(real_path, 200, 0, size, content_type, {**extra, "Accept-Ranges": "bytes"}, head_only=head_only)
                     return
                 m = re.match(r"^bytes=(\d*)-(\d*)$", rng.strip())
                 if not m or (not m.group(1) and not m.group(2)):
@@ -737,14 +807,15 @@ class FileManagerServer:
                     return
                 end = min(end, size - 1)
                 length = (end - start) + 1
-                with open(real_path, "rb") as f:
-                    f.seek(start)
-                    chunk = f.read(length)
-                self._send_bytes(206, chunk, content_type, {
-                    **extra,
-                    "Accept-Ranges": "bytes",
-                    "Content-Range": f"bytes {start}-{end}/{size}",
-                })
+                self._stream_file_range(
+                    real_path,
+                    206,
+                    start,
+                    length,
+                    content_type,
+                    {**extra, "Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{size}"},
+                    head_only=head_only,
+                )
 
             def _handle_get_or_head(self, head_only: bool = False) -> None:
                 try:
@@ -756,8 +827,7 @@ class FileManagerServer:
                         self._send_bytes(blocked[0], blocked[1].encode("utf-8"), "text/plain")
                         return
                     host_hdr = (self.headers.get("Host") or f"127.0.0.1:{server_ref.port}").strip()
-                    req_hostname = _extract_loopback_host(host_hdr.split(":")[0] if not host_hdr.startswith("[") else host_hdr) or ""
-                    req_hostname_only = host_hdr.split(":")[0].lower() if not host_hdr.startswith("[") else host_hdr.lower()
+                    req_hostname_only = _strip_host_port(host_hdr)
 
                     m_emb = re.match(r"^/app/([a-z0-9_]+)/(.*)$", req_path)
                     if m_emb:
@@ -767,7 +837,11 @@ class FileManagerServer:
                         self._serve_embedded(m_emb.group(1), m_emb.group(2), host_hdr, qs)
                         return
 
-                    if req_hostname_only != server_ref.primary_hostname and not req_hostname_only.startswith("127.") and req_hostname_only != "localhost":
+                    if (
+                        req_hostname_only != server_ref.primary_hostname
+                        and not req_hostname_only.startswith("127.")
+                        and req_hostname_only not in ("localhost", "::1", "0:0:0:0:0:0:0:1")
+                    ):
                         self._send_bytes(404, b"Not Found", "text/plain")
                         return
 
@@ -824,6 +898,10 @@ class FileManagerServer:
                         self.send_header("Sec-WebSocket-Accept", accept)
                         self.end_headers()
                         self.close_connection = True
+                        try:
+                            self.connection.settimeout(None)
+                        except Exception:
+                            pass
                         handle_terminal_websocket(
                             self.connection,
                             server_ref.context,
@@ -877,7 +955,7 @@ class FileManagerServer:
                         return
 
                     self._send_bytes(404, b"Not Found", "text/plain")
-                except BaseException as exc:
+                except Exception as exc:
                     self._handle_failure(exc)
 
             def do_GET(self) -> None:
@@ -900,8 +978,12 @@ class FileManagerServer:
                         if not self._token_ok(self.headers.get("X-Fm-Token")):
                             self._send_json(401, {"ok": False, "error": {"code": "NO_TOKEN", "message": "Not allowed. Reload the File Manager window."}})
                             return
-                        clen = int(self.headers.get("Content-Length") or 0)
-                        if clen > MAX_UPLOAD_DROP_BYTES:
+                        try:
+                            clen = int(self.headers.get("Content-Length") or 0)
+                        except ValueError:
+                            self._send_json(400, {"ok": False, "error": {"code": "BAD_LENGTH", "message": "Invalid Content-Length."}})
+                            return
+                        if clen < 0 or clen > MAX_UPLOAD_DROP_BYTES:
                             self._send_json(413, {"ok": False, "error": {"code": "TOO_LARGE", "message": "That dropped file is too large (32 MB limit)."}})
                             return
                         raw_body = self.rfile.read(clen) if clen > 0 else b""
@@ -913,6 +995,8 @@ class FileManagerServer:
                             msg = email.parser.BytesParser(policy=email.policy.default).parsebytes(
                                 f"Content-Type: {self.headers.get('Content-Type')}\r\n\r\n".encode("latin1") + raw_body
                             )
+                            if not msg.is_multipart():
+                                raise FmError("BAD_UPLOAD", "Invalid multipart upload.")
                             for part in msg.iter_parts():
                                 pname = part.get_param("name", header="content-disposition")
                                 if pname == "dir":
@@ -937,10 +1021,8 @@ class FileManagerServer:
                         tmp = path_api(server_ref.context).join(dir_path, f".fm-drop-{secrets.token_hex(6)}.tmp")
                         try:
                             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-                            try:
-                                os.write(fd, file_bytes)
-                            finally:
-                                os.close(fd)
+                            with os.fdopen(fd, "wb") as wf:
+                                wf.write(file_bytes)
                             os.replace(tmp, dest)
                         except Exception:
                             try:
@@ -972,8 +1054,12 @@ class FileManagerServer:
                         if (op == "transcribe/mic" or op.startswith(("phonon/", "kindle/")))
                         else (8 * 1024 * 1024 if op.startswith(("ollama/", "bionic/", "transcribe/")) else MAX_BODY_BYTES)
                     )
-                    clen = int(self.headers.get("Content-Length") or 0)
-                    if clen > max_bytes:
+                    try:
+                        clen = int(self.headers.get("Content-Length") or 0)
+                    except ValueError:
+                        self._send_json(400, {"ok": False, "error": {"code": "BAD_LENGTH", "message": "Invalid Content-Length."}})
+                        return
+                    if clen < 0 or clen > max_bytes:
                         self._send_json(413, {"ok": False, "error": {"code": "TOO_LARGE", "message": "That request is too large."}})
                         return
                     raw_text = (self.rfile.read(clen) if clen > 0 else b"").decode("utf-8", errors="replace")
@@ -992,7 +1078,7 @@ class FileManagerServer:
                     handler = API_OPERATIONS_MAP[op]
                     data = handler(server_ref.context, body)
                     self._send_json(200, {"ok": True, **(data if isinstance(data, dict) else {})})
-                except BaseException as exc:
+                except Exception as exc:
                     self._handle_failure(exc)
 
         self._v4 = _FastThreadingHTTPServer((host, port), Handler)

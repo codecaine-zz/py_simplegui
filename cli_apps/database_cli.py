@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
 
     conn: sqlite3.Connection | None = None
     try:
-        conn = sqlite3.connect(target_path)
+        conn = sqlite3.connect(target_path, timeout=5.0)
         conn.row_factory = sqlite3.Row
         if not is_memory:
             conn.execute("PRAGMA journal_mode = WAL;")
@@ -171,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
                     export_data = buf.getvalue().rstrip("\n")
                 elif export_fmt == "sql":
                     tbl = "exported_records"
+                    quoted_cols = ", ".join('"' + str(h).replace('"', '""') + '"' for h in headers)
                     sql_lines: list[str] = []
                     for r in rows:
                         vals: list[str] = []
@@ -182,7 +183,7 @@ def main(argv: list[str] | None = None) -> int:
                                 escaped = str("" if v is None else v).replace("'", "''")
                                 vals.append(f"'{escaped}'")
                         sql_lines.append(
-                            f"INSERT INTO {tbl} ({', '.join(headers)}) VALUES ({', '.join(vals)});"
+                            f"INSERT INTO {tbl} ({quoted_cols}) VALUES ({', '.join(vals)});"
                         )
                     export_data = "\n".join(sql_lines)
 

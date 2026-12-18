@@ -93,6 +93,7 @@ def main(argv: list[str] | None = None) -> int:
             [ffmpeg_bin, "-y", "-i", input_path, *preset_flags, out_path],
             capture_output=True,
             text=True,
+            timeout=120,
         )
         if res.returncode != 0:
             raise RuntimeError(res.stderr.strip() or f"ffmpeg exited with code {res.returncode}")

@@ -367,8 +367,10 @@ dialog.sg-dialog[popover] {
       if (v.min !== undefined && Number(s) < v.min) return v.message || ("Value must be at least " + v.min + ".");
       if (v.max !== undefined && Number(s) > v.max) return v.message || ("Value must be at most " + v.max + ".");
       if (v.pattern) {
-        var re = new RegExp(v.pattern, v.flags || "");
-        if (!re.test(s)) return v.message || "Invalid format.";
+        try {
+          var re = new RegExp(v.pattern, v.flags || "");
+          if (!re.test(s)) return v.message || "Invalid format.";
+        } catch (err) {}
       }
     }
     return "";
@@ -420,8 +422,13 @@ dialog.sg-dialog[popover] {
 
     var dlg = ensureDialogEl();
     if (dlg.hasAttribute("open")) {
+      var prevReq = activeReqId;
       dlg._sgResolved = true;
       try { dlg.close(""); } catch (e) {}
+      if (prevReq) {
+        activeReqId = null;
+        sendResult(prevReq, { isConfirmed: false, isDenied: false, isDismissed: true, value: null, dismiss: "replaced" });
+      }
     }
     dlg.removeAttribute("popover");
     dlg._sgResolved = false;
@@ -430,6 +437,15 @@ dialog.sg-dialog[popover] {
 
     var allowOutside = opts.allowOutsideClick === true;
     dlg.dataset.allowOutside = allowOutside ? "true" : "false";
+    if (!dlg._sgCancelWired) {
+      dlg._sgCancelWired = true;
+      dlg.addEventListener("cancel", function(ev) {
+        if (dlg.dataset.allowEscape === "false") {
+          ev.preventDefault();
+        }
+      });
+    }
+    dlg.dataset.allowEscape = opts.allowEscapeKey === false ? "false" : "true";
     if ("closedBy" in HTMLDialogElement.prototype) {
       if (opts.allowEscapeKey === false) dlg.setAttribute("closedby", "none");
       else if (allowOutside) dlg.setAttribute("closedby", "any");
@@ -513,7 +529,7 @@ dialog.sg-dialog[popover] {
         rgroup.className = "sg-dlg-radio-group";
         var rawR = opts.inputOptions || [];
         var rpairs = Array.isArray(rawR)
-          ? rawR.map(function(x) { return Array.isArray(x) ? x : [String(x), String(x)]; })
+          ? rawR.map(function(x) { return Array.isArray(x) ? x : (typeof x === "object" && x ? [x.value, x.label] : [String(x), String(x)]); })
           : Object.keys(rawR).map(function(k) { return [k, String(rawR[k])]; });
         rpairs.forEach(function(pair, idx) {
           var lbl = document.createElement("label");
@@ -603,10 +619,11 @@ dialog.sg-dialog[popover] {
         var doConfirm = function() {
           var outVal = true;
           if (inputEl) {
-            if (opts.input === "radio") {
+            var curType = String(opts.input || "").toLowerCase();
+            if (curType === "radio") {
               var checked = inputEl.querySelector('input[type="radio"]:checked');
               outVal = checked ? checked.value : null;
-            } else if (opts.input === "checkbox") {
+            } else if (curType === "checkbox") {
               outVal = Boolean(inputEl.checked);
             } else {
               outVal = inputEl.value;
@@ -661,8 +678,13 @@ dialog.sg-dialog[popover] {
     opts = opts || {};
     var dlg = ensureDialogEl();
     if (dlg.hasAttribute("open")) {
+      var prevReq = activeReqId;
       dlg._sgResolved = true;
       try { dlg.close(""); } catch (e) {}
+      if (prevReq) {
+        activeReqId = null;
+        sendResult(prevReq, { isConfirmed: false, isDenied: false, isDismissed: true, value: null, dismiss: "replaced" });
+      }
     }
     dlg._sgResolved = false;
     activeReqId = reqId;
@@ -741,8 +763,13 @@ dialog.sg-dialog[popover] {
   function closeDialog() {
     var dlg = document.getElementById("sg-native-dialog");
     if (dlg && dlg.hasAttribute("open")) {
+      var prevReq = activeReqId;
       dlg._sgResolved = true;
       dlg.close("programmatic");
+      if (prevReq) {
+        activeReqId = null;
+        sendResult(prevReq, { isConfirmed: false, isDenied: false, isDismissed: true, value: null, dismiss: "programmatic" });
+      }
     }
   }
 

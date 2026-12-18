@@ -5,11 +5,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
+import threading
 import time
 import uuid
 from pathlib import Path
 from typing import Any
+
+from ..filemanager.fm_core import atomic_write_bytes
+
+_RIP_LOCK = threading.Lock()
 
 
 def format_human_size(num_bytes: int) -> str:
@@ -64,9 +70,7 @@ def _load_manifest(graveyard_dir: str) -> dict[str, Any]:
 def _save_manifest(graveyard_dir: str, manifest: dict[str, Any]) -> None:
     _ensure_graveyard(graveyard_dir)
     mp = _manifest_path(graveyard_dir)
-    tmp = f"{mp}.tmp.{os.getpid()}"
-    Path(tmp).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    os.replace(tmp, mp)
+    atomic_write_bytes(mp, json.dumps(manifest, indent=2).encode("utf-8"), mode=0o600)
 
 
 def _is_protected(target: str) -> bool:
@@ -121,78 +125,90 @@ def inspect_targets(targets: list[str], *, graveyard: str | None = None) -> dict
 
 def bury_targets(targets: list[str], *, graveyard: str | None = None, dry_run: bool = False) -> dict[str, Any]:
     gdir = get_graveyard_dir(graveyard)
-    manifest = _load_manifest(gdir)
-    buried: list[dict[str, Any]] = []
-    errors: list[str] = []
-
-    for raw in targets:
-        abs_t = os.path.abspath(os.path.expanduser(raw))
-        if not os.path.lexists(abs_t):
-            errors.append(f"Path not found: {raw}")
-            continue
-        if _is_protected(abs_t):
-            errors.append(f"Refusing to bury protected path: {abs_t}")
-            continue
-        size, count = _measure_path(abs_t)
-        burial_id = f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
-        dest = os.path.join(gdir, f"{burial_id}_{os.path.basename(abs_t)}")
-        item = {
-            "id": burial_id,
-            "name": os.path.basename(abs_t),
-            "originalPath": abs_t,
-            "gravePath": dest,
-            "sizeBytes": size,
-            "sizeHuman": format_human_size(size),
-            "itemCount": count,
-            "buriedAt": int(time.time() * 1000),
-            "status": "buried",
-        }
-        if not dry_run:
-            shutil.move(abs_t, dest)
-            manifest["items"].append(item)
-        buried.append(item)
-
-    if not dry_run and buried:
-        _save_manifest(gdir, manifest)
-    return {"graveyardDir": gdir, "buried": buried, "errors": errors, "dryRun": dry_run}
+    with _RIP_LOCK:
+        manifest = _load_manifest(gdir)
+        buried: list[dict[str, Any]] = []
+        errors: list[str] = []
+        try:
+            for raw in targets:
+                abs_t = os.path.abspath(os.path.expanduser(raw))
+                if not os.path.lexists(abs_t):
+                    errors.append(f"Path not found: {raw}")
+                    continue
+                if _is_protected(abs_t):
+                    errors.append(f"Refusing to bury protected path: {abs_t}")
+                    continue
+                size, count = _measure_path(abs_t)
+                burial_id = f"{int(time.time() * 1000)}-{uuid.uuid4().hex[:8]}"
+                base = os.path.basename(abs_t) or "item"
+                dest = os.path.join(gdir, f"{burial_id}_{base}")
+                item = {
+                    "id": burial_id,
+                    "name": base,
+                    "originalPath": abs_t,
+                    "gravePath": dest,
+                    "sizeBytes": size,
+                    "sizeHuman": format_human_size(size),
+                    "itemCount": count,
+                    "buriedAt": int(time.time() * 1000),
+                    "status": "buried",
+                }
+                if not dry_run:
+                    shutil.move(abs_t, dest)
+                    manifest["items"].append(item)
+                buried.append(item)
+        finally:
+            if not dry_run and buried:
+                _save_manifest(gdir, manifest)
+        return {"graveyardDir": gdir, "buried": buried, "errors": errors, "dryRun": dry_run}
 
 
 def unbury_targets(targets: list[str] | None = None, *, graveyard: str | None = None, last: bool = False) -> dict[str, Any]:
     gdir = get_graveyard_dir(graveyard)
-    manifest = _load_manifest(gdir)
-    items = manifest.get("items", [])
-    buried_items = [it for it in items if it.get("status") == "buried"]
-    restored: list[dict[str, Any]] = []
-    errors: list[str] = []
+    gdir_real = Path(gdir).resolve()
+    with _RIP_LOCK:
+        manifest = _load_manifest(gdir)
+        items = manifest.get("items", [])
+        buried_items = [it for it in items if it.get("status") == "buried"]
+        restored: list[dict[str, Any]] = []
+        errors: list[str] = []
 
-    selected: list[dict[str, Any]] = []
-    if last or not targets:
-        if buried_items:
-            selected = [buried_items[-1]]
-    else:
-        wanted = set(targets)
-        for it in buried_items:
-            if it["id"] in wanted or it["name"] in wanted or it["originalPath"] in wanted:
-                selected.append(it)
+        selected: list[dict[str, Any]] = []
+        if last or not targets:
+            if buried_items:
+                selected = [buried_items[-1]]
+        else:
+            wanted = set(targets)
+            for it in buried_items:
+                if it["id"] in wanted or it["name"] in wanted or it["originalPath"] in wanted:
+                    selected.append(it)
 
-    for it in selected:
-        src = it["gravePath"]
-        dst = it["originalPath"]
-        if not os.path.lexists(src):
-            errors.append(f"Missing grave artifact: {src}")
-            continue
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        if os.path.lexists(dst):
-            errors.append(f"Destination already exists: {dst}")
-            continue
-        shutil.move(src, dst)
-        it["status"] = "unburied"
-        it["unburiedAt"] = int(time.time() * 1000)
-        restored.append(it)
-
-    if restored:
-        _save_manifest(gdir, manifest)
-    return {"graveyardDir": gdir, "restored": restored, "errors": errors}
+        try:
+            for it in selected:
+                src = str(it.get("gravePath") or "")
+                dst = str(it.get("originalPath") or "")
+                src_parent_real = Path(os.path.dirname(os.path.abspath(src))).resolve()
+                if not src or src_parent_real != gdir_real:
+                    errors.append(f"Refusing grave path outside graveyard: {src}")
+                    continue
+                if not dst or _is_protected(dst):
+                    errors.append(f"Refusing restore to protected path: {dst}")
+                    continue
+                if not os.path.lexists(src):
+                    errors.append(f"Missing grave artifact: {src}")
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                if os.path.lexists(dst):
+                    errors.append(f"Destination already exists: {dst}")
+                    continue
+                shutil.move(src, dst)
+                it["status"] = "unburied"
+                it["unburiedAt"] = int(time.time() * 1000)
+                restored.append(it)
+        finally:
+            if restored:
+                _save_manifest(gdir, manifest)
+        return {"graveyardDir": gdir, "restored": restored, "errors": errors}
 
 
 def seance_graveyard(*, graveyard: str | None = None) -> dict[str, Any]:
@@ -209,31 +225,34 @@ def seance_graveyard(*, graveyard: str | None = None) -> dict[str, Any]:
 
 def decompose_graveyard(*, graveyard: str | None = None, older_than_ms: int | None = None, all_items: bool = False) -> dict[str, Any]:
     gdir = get_graveyard_dir(graveyard)
-    manifest = _load_manifest(gdir)
-    now_ms = int(time.time() * 1000)
-    removed: list[dict[str, Any]] = []
-    kept: list[dict[str, Any]] = []
-    for it in manifest.get("items", []):
-        if it.get("status") != "buried":
-            continue
-        age_ok = all_items or (older_than_ms is not None and (now_ms - int(it.get("buriedAt", now_ms))) >= older_than_ms)
-        if age_ok:
-            gp = it.get("gravePath", "")
-            if gp and os.path.lexists(gp):
-                if os.path.isdir(gp) and not os.path.islink(gp):
-                    shutil.rmtree(gp, ignore_errors=True)
-                else:
-                    try:
-                        os.unlink(gp)
-                    except OSError:
-                        pass
-            it["status"] = "decomposed"
-            removed.append(it)
-        else:
-            kept.append(it)
-    manifest["items"] = kept
-    _save_manifest(gdir, manifest)
-    return {"graveyardDir": gdir, "decomposed": removed, "count": len(removed)}
+    gdir_real = Path(gdir).resolve()
+    with _RIP_LOCK:
+        manifest = _load_manifest(gdir)
+        now_ms = int(time.time() * 1000)
+        removed: list[dict[str, Any]] = []
+        kept: list[dict[str, Any]] = []
+        for it in manifest.get("items", []):
+            if it.get("status") != "buried":
+                continue
+            age_ok = all_items or (older_than_ms is not None and (now_ms - int(it.get("buriedAt", now_ms))) >= older_than_ms)
+            if age_ok:
+                gp = str(it.get("gravePath") or "")
+                gp_parent_real = Path(os.path.dirname(os.path.abspath(gp))).resolve() if gp else None
+                if gp and gp_parent_real == gdir_real and os.path.lexists(gp):
+                    if os.path.isdir(gp) and not os.path.islink(gp):
+                        shutil.rmtree(gp, ignore_errors=True)
+                    else:
+                        try:
+                            os.unlink(gp)
+                        except OSError:
+                            pass
+                it["status"] = "decomposed"
+                removed.append(it)
+            else:
+                kept.append(it)
+        manifest["items"] = kept
+        _save_manifest(gdir, manifest)
+        return {"graveyardDir": gdir, "decomposed": removed, "count": len(removed)}
 
 
 def get_graveyard_stats(graveyard: str | None = None) -> dict[str, Any]:

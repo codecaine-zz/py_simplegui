@@ -121,6 +121,9 @@ def pack_tar_gz(src_path: Path) -> tuple[bytes, int]:
 def unpack_tar_gz(tar_gz_bytes: bytes, dest_root: Path | None = None) -> tuple[int, list[str]]:
     """Validates and optionally extracts a gzipped tar archive safely."""
     restored_files = 0
+    total_bytes = 0
+    max_restore_bytes = 512 * 1024 * 1024
+    max_restore_entries = 50_000
     member_names: list[str] = []
     dest_resolved = dest_root.resolve() if dest_root is not None else None
     if dest_resolved is not None:
@@ -128,12 +131,18 @@ def unpack_tar_gz(tar_gz_bytes: bytes, dest_root: Path | None = None) -> tuple[i
 
     with gzip.GzipFile(fileobj=io.BytesIO(tar_gz_bytes), mode="rb") as gz:
         with tarfile.open(fileobj=gz, mode="r:") as tf:
-            for member in tf.getmembers():
+            members = tf.getmembers()
+            if len(members) > max_restore_entries:
+                raise ValueError("Backup archive exceeds maximum entry limit")
+            for member in members:
                 normalized = member.name.replace("\\", "/").lstrip("./")
                 if not normalized or normalized.startswith("/") or ".." in normalized.split("/"):
                     raise ValueError(f"Unsafe path in backup archive: {member.name}")
-                if member.issym() or member.islnk():
-                    raise ValueError(f"Unsupported link in backup archive: {member.name}")
+                if member.issym() or member.islnk() or member.isdev() or member.isfifo():
+                    raise ValueError(f"Unsupported link/special entry in backup archive: {member.name}")
+                total_bytes += max(0, int(member.size or 0))
+                if total_bytes > max_restore_bytes:
+                    raise ValueError("Backup archive exceeds 512 MiB extraction safety limit")
                 member_names.append(normalized)
                 if dest_resolved is None:
                     if member.isfile():
@@ -265,12 +274,17 @@ def main(argv: list[str] | None = None) -> int:
 
         resolved_backup.parent.mkdir(parents=True, exist_ok=True)
         tmp_path = resolved_backup.with_name(f".{resolved_backup.name}.tmp-{os.getpid()}-{secrets.token_hex(6)}")
-        tmp_path.write_bytes(encrypted)
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         try:
-            os.chmod(tmp_path, 0o600)
-        except OSError:
-            pass
-        os.replace(tmp_path, resolved_backup)
+            with os.fdopen(fd, "wb") as wf:
+                wf.write(encrypted)
+            os.replace(tmp_path, resolved_backup)
+        except Exception:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         app.success(
             f"Encrypted {entry_count} item(s) -> {resolved_backup} "
             f"({len(encrypted)} bytes, SHA-256 {checksum[:16]}...)"

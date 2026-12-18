@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import sys
 import time
@@ -44,7 +45,11 @@ def _run_task(app: SimpleCLI, exec_cmd: str, trigger_file: str | None = None) ->
 
     start = time.perf_counter()
     try:
-        proc = subprocess.run(exec_cmd, shell=True, env=os.environ)
+        argv_cmd = shlex.split(exec_cmd)
+        if not argv_cmd:
+            app.error("Empty command string")
+            return 1
+        proc = subprocess.run(argv_cmd, env=os.environ, timeout=300)
         exit_code = int(proc.returncode)
         elapsed = f"{(time.perf_counter() - start) * 1000.0:.2f}"
         if exit_code == 0:

@@ -12,6 +12,7 @@ import stat
 import sys
 import tarfile
 import zipfile
+import zlib
 from pathlib import Path
 
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
@@ -21,6 +22,8 @@ if _REPO_ROOT not in sys.path:
 from py_simplegui.simplecli import SimpleCLI  # noqa: E402
 
 MAX_GZ_OUTPUT_BYTES = 256 * 1024 * 1024
+MAX_EXTRACT_BYTES = 2 * 1024 * 1024 * 1024
+MAX_EXTRACT_ENTRIES = 100_000
 _DRIVE_RE = re.compile(r"^[a-zA-Z]:")
 
 
@@ -67,18 +70,26 @@ def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
 
 def _decompress_bounded(raw: bytes, kind: str) -> bytes:
     if kind == "gz":
-        decomp = gzip.decompress(raw)
+        dec = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        out = dec.decompress(raw, MAX_GZ_OUTPUT_BYTES + 1)
+        if len(out) > MAX_GZ_OUTPUT_BYTES or dec.unconsumed_tail:
+            raise ValueError(f"Decompressed output exceeds safety limit ({MAX_GZ_OUTPUT_BYTES} bytes)")
+        out += dec.flush()
     elif kind == "bz2":
-        decomp = bz2.decompress(raw)
+        dec_b = bz2.BZ2Decompressor()
+        out = dec_b.decompress(raw, max_length=MAX_GZ_OUTPUT_BYTES + 1)
+        if len(out) > MAX_GZ_OUTPUT_BYTES or not dec_b.eof:
+            raise ValueError(f"Decompressed output exceeds safety limit ({MAX_GZ_OUTPUT_BYTES} bytes)")
     elif kind == "xz":
-        decomp = lzma.decompress(raw)
+        dec_x = lzma.LZMADecompressor()
+        out = dec_x.decompress(raw, max_length=MAX_GZ_OUTPUT_BYTES + 1)
+        if len(out) > MAX_GZ_OUTPUT_BYTES or not dec_x.eof:
+            raise ValueError(f"Decompressed output exceeds safety limit ({MAX_GZ_OUTPUT_BYTES} bytes)")
     else:
         raise ValueError(f"Unknown stream format: {kind}")
-    if len(decomp) > MAX_GZ_OUTPUT_BYTES:
-        raise ValueError(
-            f"Decompressed output exceeds safety limit ({MAX_GZ_OUTPUT_BYTES} bytes)"
-        )
-    return decomp
+    if len(out) > MAX_GZ_OUTPUT_BYTES:
+        raise ValueError(f"Decompressed output exceeds safety limit ({MAX_GZ_OUTPUT_BYTES} bytes)")
+    return out
 
 
 def _list_archive(archive_path: Path) -> None:
@@ -167,16 +178,23 @@ def _extract_archive(src_archive: Path, target_dir: Path, force: bool) -> str:
     if lower.endswith(".zip"):
         with zipfile.ZipFile(src_archive, "r") as zf:
             infos = zf.infolist()
+            if len(infos) > MAX_EXTRACT_ENTRIES:
+                raise ValueError("[ouch-cli] ZIP archive exceeds maximum entry count")
+            planned_bytes = 0
             for info in infos:
                 if _is_zip_symlink(info):
                     raise ValueError(
                         f"[ouch-cli] Refusing to extract ZIP archive containing symlink entry: {info.filename}"
                     )
+                planned_bytes += max(0, int(info.file_size or 0))
+                if planned_bytes > MAX_EXTRACT_BYTES:
+                    raise ValueError("[ouch-cli] ZIP archive exceeds extraction size safety limit")
                 dest_path = assert_safe_archive_entry_path(info.filename, str(target_dir))
                 if not force and not info.is_dir() and dest_path.exists():
                     raise FileExistsError(
                         f"[ouch-cli] Destination file already exists: {dest_path} (pass --force to overwrite)"
                     )
+            total_written = 0
             for info in infos:
                 dest_path = assert_safe_archive_entry_path(info.filename, str(target_dir))
                 if info.is_dir():
@@ -184,18 +202,31 @@ def _extract_archive(src_archive: Path, target_dir: Path, force: bool) -> str:
                 else:
                     dest_path.parent.mkdir(parents=True, exist_ok=True)
                     with zf.open(info, "r") as src_fh, dest_path.open("wb") as dst_fh:
-                        dst_fh.write(src_fh.read())
+                        while True:
+                            chunk = src_fh.read(65536)
+                            if not chunk:
+                                break
+                            total_written += len(chunk)
+                            if total_written > MAX_EXTRACT_BYTES:
+                                raise ValueError("[ouch-cli] ZIP archive exceeded extraction byte limit")
+                            dst_fh.write(chunk)
         items = len(list(target_dir.iterdir()))
         return f"Extracted {src_archive} into {target_dir} ({items} items in destination)"
 
     if tar_mode is not None:
         with tarfile.open(src_archive, tar_mode) as tf:  # type: ignore[call-overload]
             members = tf.getmembers()
+            if len(members) > MAX_EXTRACT_ENTRIES:
+                raise ValueError("[ouch-cli] TAR archive exceeds maximum entry count")
+            planned_bytes = 0
             for member in members:
                 if member.issym() or member.islnk() or member.isdev() or member.isfifo():
                     raise ValueError(
                         f"[ouch-cli] Refusing to extract TAR archive containing special/symlink/hardlink entry: {member.name}"
                     )
+                planned_bytes += max(0, int(member.size or 0))
+                if planned_bytes > MAX_EXTRACT_BYTES:
+                    raise ValueError("[ouch-cli] TAR archive exceeds extraction size safety limit")
                 clean_name = member.name[2:] if member.name.startswith("./") else member.name
                 if not clean_name or clean_name == ".":
                     continue
@@ -204,6 +235,7 @@ def _extract_archive(src_archive: Path, target_dir: Path, force: bool) -> str:
                     raise FileExistsError(
                         f"[ouch-cli] Destination file already exists: {dest_path} (pass --force to overwrite)"
                     )
+            total_written = 0
             for member in members:
                 clean_name = member.name[2:] if member.name.startswith("./") else member.name
                 if not clean_name or clean_name == ".":
@@ -216,7 +248,14 @@ def _extract_archive(src_archive: Path, target_dir: Path, force: bool) -> str:
                     src_fh = tf.extractfile(member)
                     if src_fh is not None:
                         with src_fh, dest_path.open("wb") as dst_fh:
-                            dst_fh.write(src_fh.read())
+                            while True:
+                                chunk = src_fh.read(65536)
+                                if not chunk:
+                                    break
+                                total_written += len(chunk)
+                                if total_written > MAX_EXTRACT_BYTES:
+                                    raise ValueError("[ouch-cli] TAR archive exceeded extraction byte limit")
+                                dst_fh.write(chunk)
         items = len(list(target_dir.iterdir()))
         return f"Extracted {src_archive} into {target_dir} ({items} items in destination)"
 

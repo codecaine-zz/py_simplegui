@@ -10,6 +10,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -97,7 +98,7 @@ def _run_port_scan(app: SimpleCLI, host: str, is_json: bool) -> int:
 
 
 def _resolve_via_dig(domain: str, qtype: str) -> list[str]:
-    if not shutil.which("dig"):
+    if not shutil.which("dig") or not domain or domain.startswith("-"):
         return []
     try:
         res = subprocess.run(
@@ -154,13 +155,17 @@ def _run_dns(app: SimpleCLI, domain: str, is_json: bool) -> int:
 
 
 def _run_probe(app: SimpleCLI, url: str, is_json: bool) -> int:
+    parsed_u = urllib.parse.urlparse(str(url or "").strip())
+    if parsed_u.scheme.lower() not in ("http", "https") or not parsed_u.hostname:
+        app.error("HTTP probe only supports http:// and https:// URLs.")
+        return 1
     app.info(f"Probing TTFB latency for {url}...")
     start = time.perf_counter()
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "py_simplegui-network-cli/1.0"})
+        req = urllib.request.Request(parsed_u.geturl(), headers={"User-Agent": "py_simplegui-network-cli/1.0"})
         with urllib.request.urlopen(req, timeout=20.0) as resp:
             ttfb = f"{(time.perf_counter() - start) * 1000.0:.2f}"
-            body = resp.read()
+            body = resp.read(16 * 1024 * 1024)
             total_time = f"{(time.perf_counter() - start) * 1000.0:.2f}"
             status_code = resp.status
             status_text = getattr(resp, "reason", "OK") or "OK"

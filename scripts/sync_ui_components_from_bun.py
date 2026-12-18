@@ -68,6 +68,7 @@ def main() -> None:
         env=env,
         capture_output=True,
         text=True,
+        timeout=60,
     )
     if proc.returncode != 0:
         raise RuntimeError(f"Bun failed ({proc.returncode}): {proc.stderr}\n{proc.stdout}")

@@ -35,8 +35,10 @@ def bundle_icon(icon_path: str, app_dir: str) -> tuple[bool, str]:
     if not icon_path or not icon_path.strip():
         return (True, "No icon specified (skipping icon bundle)")
     src = Path(icon_path).expanduser().resolve()
-    if not src.exists():
+    if not src.exists() or not src.is_file():
         return (False, f"Icon file not found: {icon_path}")
+    if src.stat().st_size > 20 * 1024 * 1024:
+        return (False, "Icon file exceeds 20 MiB limit")
     res_dir = Path(app_dir) / "Contents" / "Resources"
     res_dir.mkdir(parents=True, exist_ok=True)
     dest_icns = res_dir / "AppIcon.icns"
@@ -51,12 +53,15 @@ def bundle_icon(icon_path: str, app_dir: str) -> tuple[bool, str]:
 def bundle_windows_icon(icon_path: str, win_dir: str, app_name: str, exe_path: str | None = None) -> tuple[bool, str]:
     out_dir = Path(win_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    ico_dest = out_dir / f"{app_name}.ico"
+    safe_name = sanitize_bundle_name(app_name)
+    ico_dest = out_dir / f"{safe_name}.ico"
     if not icon_path or not icon_path.strip():
         return (True, "No icon specified")
     src = Path(icon_path).expanduser().resolve()
-    if not src.exists():
+    if not src.exists() or not src.is_file():
         return (False, f"Icon file not found: {icon_path}")
+    if src.stat().st_size > 20 * 1024 * 1024:
+        return (False, "Icon file exceeds 20 MiB limit")
     raw = src.read_bytes()
     if src.suffix.lower() == ".ico":
         ico_dest.write_bytes(raw)
@@ -68,16 +73,17 @@ def bundle_windows_icon(icon_path: str, win_dir: str, app_name: str, exe_path: s
 def bundle_linux_icon(icon_path: str, app_dir: str, app_name: str) -> tuple[bool, str]:
     out_dir = Path(app_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    png_dest = out_dir / f"{app_name}.png"
+    safe_name = sanitize_bundle_name(app_name)
+    png_dest = out_dir / f"{safe_name}.png"
     if not icon_path or not icon_path.strip():
         return (True, "No icon specified")
     src = Path(icon_path).expanduser().resolve()
-    if not src.exists():
+    if not src.exists() or not src.is_file():
         return (False, f"Icon file not found: {icon_path}")
     shutil.copy2(src, png_dest)
     icon_theme_dir = out_dir / "usr" / "share" / "icons" / "hicolor" / "256x256" / "apps"
     icon_theme_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, icon_theme_dir / f"{app_name}.png")
+    shutil.copy2(src, icon_theme_dir / f"{safe_name}.png")
     return (True, f"Bundled Linux icon {png_dest.name}")
 
 

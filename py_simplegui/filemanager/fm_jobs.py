@@ -4,6 +4,7 @@ Ported from `bun_rad_studio/src/features/filemanager/fmJobs.ts`, `fmOpHistory.ts
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 import queue
@@ -12,9 +13,11 @@ import shutil
 import subprocess
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from .fm_core import atomic_write_bytes
 from .fm_paths import FmError, describe_fs_error
 
 MAX_TAIL = 8000
@@ -83,13 +86,7 @@ def _save_history_entry(data_dir: str, entry: dict[str, Any]) -> None:
     items = [it for it in items if isinstance(it, dict) and it.get("id") != entry.get("id")]
     items.append(entry)
     items = items[-MAX_HISTORY:]
-    tmp = f"{path}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    try:
-        os.write(fd, json.dumps(items, indent=2).encode("utf-8"))
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
+    atomic_write_bytes(path, json.dumps(items, indent=2).encode("utf-8"), mode=0o600)
 
 
 def history_hooks(data_dir: str) -> dict[str, Callable[[dict[str, Any]], None]]:
@@ -221,40 +218,48 @@ class JobHub:
                     view["skipped"] += 1
                     continue
 
-                sv["state"] = "running"
-                view["current"] = sv["label"]
+                with self._lock:
+                    sv["state"] = "running"
+                    view["current"] = sv["label"]
                 output = step_spec.get("output")
                 try:
                     work = step_spec.get("work")
                     argv = step_spec.get("argv")
                     if work is not None:
                         def _log(msg: str) -> None:
-                            view["log"] = (view["log"] + msg)[-MAX_TAIL:]
+                            with self._lock:
+                                view["log"] = (view["log"] + msg)[-MAX_TAIL:]
 
                         def _prog_bytes(n: int) -> None:
-                            view["progress"]["bytesDone"] += n
+                            with self._lock:
+                                view["progress"]["bytesDone"] += n
 
                         def _prog_files(n: int = 1) -> None:
-                            view["progress"]["filesDone"] += n
+                            with self._lock:
+                                view["progress"]["filesDone"] += n
 
                         def _prog_item(patch: dict[str, Any]) -> None:
-                            if sv["item"] is None:
-                                sv["item"] = {}
-                            sv["item"].update(patch)
+                            with self._lock:
+                                if sv["item"] is None:
+                                    sv["item"] = {}
+                                sv["item"].update(patch)
 
                         res_msg = work(cancel_ev, _log, {
                             "bytes": _prog_bytes,
                             "files": _prog_files,
                             "item": _prog_item,
                         })
-                        if res_msg:
-                            sv["message"] = str(res_msg)
-                        sv["state"] = "done"
-                        sv["output"] = output
-                        if output:
-                            view["outputs"].append(output)
-                        view["done"] += 1
+                        with self._lock:
+                            if res_msg:
+                                sv["message"] = str(res_msg)
+                            sv["state"] = "done"
+                            sv["output"] = output
+                            if output:
+                                view["outputs"].append(output)
+                            view["done"] += 1
                     elif argv:
+                        step_timeout = float(step_spec.get("timeout") or 300.0)
+                        step_deadline = time.monotonic() + step_timeout
                         proc = subprocess.Popen(
                             argv,
                             cwd=step_spec.get("cwd") or None,
@@ -262,32 +267,58 @@ class JobHub:
                             stderr=subprocess.STDOUT,
                             text=True,
                         )
-                        internal["proc"] = proc
-                        out_lines = []
-                        assert proc.stdout is not None
-                        for line in proc.stdout:
-                            out_lines.append(line)
-                            view["log"] = (view["log"] + line)[-MAX_TAIL:]
-                            if cancel_ev.is_set():
+                        with self._lock:
+                            internal["proc"] = proc
+                        out_lines: deque[str] = deque(maxlen=200)
+                        timed_out = False
+                        try:
+                            assert proc.stdout is not None
+                            for line in proc.stdout:
+                                out_lines.append(line)
+                                with self._lock:
+                                    view["log"] = (view["log"] + line)[-MAX_TAIL:]
+                                if cancel_ev.is_set() or time.monotonic() > step_deadline:
+                                    timed_out = time.monotonic() > step_deadline and not cancel_ev.is_set()
+                                    proc.terminate()
+                                    break
+                        finally:
+                            try:
+                                if proc.stdout is not None:
+                                    proc.stdout.close()
+                            except OSError:
+                                pass
+                            rem = max(0.5, step_deadline - time.monotonic())
+                            try:
+                                code = proc.wait(timeout=min(5.0, rem))
+                            except subprocess.TimeoutExpired:
                                 proc.terminate()
-                                break
-                        code = proc.wait()
-                        internal["proc"] = None
+                                try:
+                                    code = proc.wait(timeout=2.0)
+                                except subprocess.TimeoutExpired:
+                                    proc.kill()
+                                    code = proc.wait(timeout=2.0)
+                                timed_out = True
+                            with self._lock:
+                                internal["proc"] = None
                         if cancel_ev.is_set():
                             raise InterruptedError("Cancelled.")
+                        if timed_out:
+                            raise TimeoutError(f"Step timed out after {step_timeout:.0f}s.")
                         if code != 0:
                             err_txt = last_lines("".join(out_lines))
                             explain = step_spec.get("explain")
                             msg = explain(err_txt, code) if explain else (err_txt or f"Exited with code {code}")
                             raise RuntimeError(msg)
-                        sv["state"] = "done"
-                        sv["output"] = output
-                        if output:
-                            view["outputs"].append(output)
-                        view["done"] += 1
+                        with self._lock:
+                            sv["state"] = "done"
+                            sv["output"] = output
+                            if output:
+                                view["outputs"].append(output)
+                            view["done"] += 1
                     else:
-                        sv["state"] = "done"
-                        view["done"] += 1
+                        with self._lock:
+                            sv["state"] = "done"
+                            view["done"] += 1
                 except StepSkip as sk:
                     sv["state"] = "skipped"
                     sv["skipReason"] = "policy"
@@ -339,7 +370,7 @@ class JobHub:
 
     def list(self) -> list[dict[str, Any]]:
         with self._lock:
-            return [dict(j["view"]) for j in self._jobs]
+            return [copy.deepcopy(j["view"]) for j in self._jobs]
 
     def cancel(self, job_id: str) -> bool:
         with self._lock:
@@ -392,7 +423,8 @@ class JobHub:
         if not target:
             return None
         target["done_event"].wait(timeout)
-        return dict(target["view"])
+        with self._lock:
+            return copy.deepcopy(target["view"])
 
 
 def create_job_hub(max_running: int = 2, hooks: Optional[dict[str, Any]] = None) -> JobHub:

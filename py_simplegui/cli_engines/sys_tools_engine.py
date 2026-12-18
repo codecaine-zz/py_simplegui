@@ -6,11 +6,14 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
+
+from ..filemanager.fm_core import atomic_write_bytes
 
 # ---------------------------------------------------------------------------
 # 1. Tokei (Code Statistics)
@@ -141,12 +144,15 @@ def run_sd(
     fixed_strings: bool = False,
     preview: bool = False,
 ) -> tuple[str, int]:
-    rx = re.compile(re.escape(pattern) if fixed_strings else pattern)
+    try:
+        rx = re.compile(re.escape(pattern) if fixed_strings else pattern)
+    except re.error as exc:
+        raise ValueError(f"Invalid regular expression: {exc}") from exc
     total = 0
     lines: list[str] = []
     for f in files:
         p = Path(f)
-        if not p.is_file():
+        if not p.is_file() or p.is_symlink():
             continue
         text = p.read_text(encoding="utf-8", errors="replace")
         matches = len(rx.findall(text))
@@ -161,7 +167,7 @@ def run_sd(
         else:
             new_text = rx.sub(replacement, text)
             if new_text != text:
-                p.write_text(new_text, encoding="utf-8")
+                atomic_write_bytes(str(p), new_text.encode("utf-8"), mode=0o644)
             lines.append(f"{f}: replaced {matches} match(es)")
     if count_only and not lines:
         lines.append("0 match(es)")
@@ -290,10 +296,10 @@ def run_ipinfo(target: str) -> str:
 
 def run_procs(limit: int = 20, search: str = "") -> str:
     if os.name == "nt":
-        proc = subprocess.run(["tasklist"], capture_output=True, text=True)
+        proc = subprocess.run(["tasklist"], capture_output=True, text=True, timeout=5)
         lines = proc.stdout.splitlines()
         return "\n".join(lines[: limit + 3])
-    proc = subprocess.run(["ps", "-axo", "pid,ppid,%cpu,%mem,comm"], capture_output=True, text=True)
+    proc = subprocess.run(["ps", "-axo", "pid,ppid,%cpu,%mem,comm"], capture_output=True, text=True, timeout=5)
     lines = proc.stdout.splitlines()
     if not lines:
         return "PID   PPID  %CPU  %MEM  COMMAND"
@@ -335,7 +341,10 @@ def run_subfinder(domain: str, *, silent: bool = False) -> str:
 
 def run_watchexec(command: str, watch_paths: list[str], *, once: bool = False, poll_sec: float = 0.5) -> int:
     def _exec_cmd() -> int:
-        res = subprocess.run(command, shell=True)
+        argv = shlex.split(command)
+        if not argv:
+            return 1
+        res = subprocess.run(argv, timeout=300)
         return res.returncode
 
     def _snapshot() -> dict[str, float]:

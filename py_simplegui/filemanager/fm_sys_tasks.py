@@ -13,24 +13,29 @@ import platform as _plat
 import re
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
-from .fm_core import FmContext, absolute_path, assert_creatable, is_screenshot_mode, redact_sensitive_text
+from .fm_core import FmContext, absolute_path, assert_creatable, is_screenshot_mode, redact_sensitive_text, safe_save_text
 from .fm_paths import FmError
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
+_PROBE_CATALOG_CACHE: Optional[list[dict[str, Any]]] = None
 
 
 def _load_probe_catalog() -> list[dict[str, Any]]:
-    try:
-        m = json.loads((_ASSETS_DIR / "fm_operations_manifest.json").read_text("utf-8"))
-        return m.get("sysinfoProbeCatalog", [])
-    except Exception:
-        return []
+    global _PROBE_CATALOG_CACHE
+    if _PROBE_CATALOG_CACHE is None:
+        try:
+            m = json.loads((_ASSETS_DIR / "fm_operations_manifest.json").read_text("utf-8"))
+            _PROBE_CATALOG_CACHE = m.get("sysinfoProbeCatalog", [])
+        except Exception:
+            _PROBE_CATALOG_CACHE = []
+    return _PROBE_CATALOG_CACHE
 
 
 SYSINFO_SECTIONS = [
@@ -204,15 +209,25 @@ def _op_tasks_inspect(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_tasks_action(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    pid = int(b.get("pid") or 0)
+    try:
+        pid = int(b.get("pid") or 0)
+    except (TypeError, ValueError) as exc:
+        raise FmError("BAD_REQUEST", "Invalid process ID.") from exc
     action = str(b.get("action") or "terminate")
-    if pid <= 1 or pid == os.getpid():
-        raise FmError("PROTECTED_PROCESS", "Cannot signal the File Manager itself or system PID 1.")
+    if pid <= 1 or pid == os.getpid() or pid == os.getppid():
+        raise FmError("PROTECTED_PROCESS", "Cannot signal the File Manager, its parent process, or system PID 1.")
     if is_screenshot_mode():
         return {"ok": True, "pid": str(pid), "action": action, "synthetic": True}
-    sig_map = {"terminate": 15, "kill": 9, "suspend": 17 if ctx.platform == "darwin" else 19, "resume": 19 if ctx.platform == "darwin" else 18, "reload": 1}
-    if action in sig_map:
-        os.kill(pid, sig_map[action])
+    sig_map: dict[str, Any] = {
+        "terminate": signal.SIGTERM,
+        "kill": getattr(signal, "SIGKILL", signal.SIGTERM),
+        "suspend": getattr(signal, "SIGSTOP", None),
+        "resume": getattr(signal, "SIGCONT", None),
+        "reload": getattr(signal, "SIGHUP", None),
+    }
+    sig = sig_map.get(action)
+    if sig is not None:
+        os.kill(pid, sig)
     return {"ok": True, "pid": str(pid), "action": action}
 
 
@@ -225,10 +240,10 @@ def _sysinfo_overview(ctx: FmContext) -> dict[str, Any]:
     cores = 12 if is_shot else (os.cpu_count() or 4)
     load1, load5, load15 = (1.42, 1.18, 1.05) if is_shot or not hasattr(os, "getloadavg") else tuple(round(x, 2) for x in os.getloadavg())
     try:
-        st_vfs = os.statvfs("/")
-        disk_total = int(st_vfs.f_blocks * st_vfs.f_frsize)
-        disk_avail = int(st_vfs.f_bavail * st_vfs.f_frsize)
-        disk_used = max(0, disk_total - disk_avail)
+        du = shutil.disk_usage("C:\\" if ctx.platform == "win32" else "/")
+        disk_total = int(du.total)
+        disk_avail = int(du.free)
+        disk_used = max(0, int(du.used))
     except Exception:
         disk_total, disk_used, disk_avail = 512_000_000_000, 184_320_000_000, 327_680_000_000
     if is_shot:
@@ -381,11 +396,11 @@ SYS_TASKS_OPERATIONS = {
     "tasks/kill-port": lambda _c, b: {"port": b.get("port"), "killed": 0},
     "tasks/clean-dev": lambda _c, _b: {"found": [], "killed": 0},
     "tasks/export": lambda c, b: {"content": json.dumps(_collect_tasks(c), indent=2), "format": str(b.get("format") or "json")},
-    "tasks/save": lambda c, b: (Path(absolute_path(c, b["path"])).write_text(json.dumps(_collect_tasks(c), indent=2), "utf-8"), {"path": absolute_path(c, b["path"])})[1],
+    "tasks/save": lambda c, b: {"path": safe_save_text(c, b.get("path"), json.dumps(_collect_tasks(c), indent=2))},
     "sysinfo/overview": _op_sysinfo_overview,
     "sysinfo/section": _op_sysinfo_section,
     "sysinfo/probe": _op_sysinfo_probe,
     "sysinfo/diff": lambda _c, b: {"changes": [], "added": 0, "removed": 0},
     "sysinfo/export": lambda c, b: {"content": json.dumps(_sysinfo_overview(c), indent=2), "format": str(b.get("format") or "json")},
-    "sysinfo/save": lambda c, b: (Path(absolute_path(c, b["path"])).write_text(json.dumps(_sysinfo_overview(c), indent=2), "utf-8"), {"path": absolute_path(c, b["path"])})[1],
+    "sysinfo/save": lambda c, b: {"path": safe_save_text(c, b.get("path"), json.dumps(_sysinfo_overview(c), indent=2))},
 }

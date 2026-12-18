@@ -5,13 +5,14 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
+import shlex
 import subprocess
 import time
 from pathlib import Path
 from typing import Any
 
 from ..filemanager.fm_find_watch_sd import _op_sd_count
-from ..filemanager.fm_core import create_context
+from ..filemanager.fm_core import atomic_write_bytes, create_context
 
 
 def format_human_size(num_bytes: int) -> str:
@@ -204,9 +205,15 @@ def run_fd_command(options: dict[str, Any] | None = None) -> dict[str, Any]:
     cmd = (options or {}).get("exec_cmd") or (options or {}).get("exec")
     executed: list[dict[str, Any]] = []
     if cmd:
+        try:
+            template_args = shlex.split(str(cmd))
+        except ValueError as exc:
+            raise ValueError(f"Invalid --exec command syntax: {exc}") from exc
+        if not template_args:
+            return res
         for item in res["items"]:
-            interpolated = str(cmd).replace("{}", item["absPath"])
-            proc = subprocess.run(interpolated, shell=True, capture_output=True, text=True)
+            argv = [arg.replace("{}", item["absPath"]) for arg in template_args]
+            proc = subprocess.run(argv, capture_output=True, text=True, timeout=30)
             executed.append({"path": item["path"], "exitCode": proc.returncode, "output": proc.stdout.strip()})
     res["executed"] = executed
     return res
@@ -244,10 +251,13 @@ def native_sd(pattern: str, replacement: str, target: str, *, dry_run: bool = Tr
         ctx = create_context()
         return _op_sd_count(ctx, {"pattern": pattern, "target": target})
     rx = re.compile(pattern)
-    text = Path(target).read_text(encoding="utf-8")
+    p = Path(target)
+    if p.is_symlink():
+        raise ValueError(f"Refusing to modify symlink target: {target}")
+    text = p.read_text(encoding="utf-8")
     new_text, count = rx.subn(replacement, text)
     if count > 0:
-        Path(target).write_text(new_text, encoding="utf-8")
+        atomic_write_bytes(str(p), new_text.encode("utf-8"), mode=0o644)
     return {"file": target, "replacements": count}
 
 

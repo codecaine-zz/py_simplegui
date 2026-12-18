@@ -21,6 +21,7 @@ def _run_git_in_repo(repo_dir: Path, args: list[str]) -> tuple[str, int]:
             cwd=str(repo_dir),
             capture_output=True,
             text=True,
+            timeout=60,
         )
         return (proc.stdout or "").strip(), int(proc.returncode)
     except Exception:

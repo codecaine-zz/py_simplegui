@@ -92,7 +92,10 @@ def hex_to_rgb(color: str) -> tuple[int, int, int]:
     if c.startswith("#"):
         h = c[1:]
         if len(h) == 3:
-            return tuple(int(ch * 2, 16) for ch in h)  # type: ignore[return-value]
+            try:
+                return tuple(int(ch * 2, 16) for ch in h)  # type: ignore[return-value]
+            except ValueError:
+                pass
         if len(h) >= 6:
             try:
                 return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))

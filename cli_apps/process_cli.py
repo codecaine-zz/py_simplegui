@@ -32,7 +32,7 @@ def _build_app() -> SimpleCLI:
 
 
 def _get_processes(app: SimpleCLI) -> list[dict[str, Any]]:
-    res = subprocess.run(["ps", "-eo", "pid,user,%cpu,%mem,rss,comm"], capture_output=True, text=True)
+    res = subprocess.run(["ps", "-eo", "pid,user,%cpu,%mem,rss,comm"], capture_output=True, text=True, timeout=5)
     lines = (res.stdout or "").strip().splitlines()[1:]
 
     flt = app.getFlagString("filter").lower()
@@ -98,11 +98,14 @@ def main(argv: list[str] | None = None) -> int:
             pid_num = int(kill_pid)
         except ValueError:
             pid_num = -1
-        if pid_num <= 1:
-            app.error(f"Invalid PID {kill_pid}. System PIDs <= 1 cannot be terminated.")
+        if pid_num <= 1 or pid_num in (os.getpid(), os.getppid()):
+            app.error(f"Invalid PID {kill_pid}. Protected PIDs (<= 1, self, parent) cannot be terminated.")
             return 1
 
-        sig_obj = getattr(signal, sig_name, None)
+        if sig_name.upper() not in ("SIGTERM", "SIGKILL", "SIGHUP", "SIGINT", "SIGSTOP", "SIGCONT"):
+            app.error(f"Unsupported signal: {sig_name}")
+            return 1
+        sig_obj = getattr(signal, sig_name.upper(), None)
         if sig_obj is None:
             app.error(f"Unknown signal: {sig_name}")
             return 1

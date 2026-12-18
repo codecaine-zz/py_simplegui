@@ -290,9 +290,13 @@ def _resolve_output_file_path(
 def _try_ollama_llm_clean(text: str, clean_model: str, ollama_url: str) -> tuple[str, str | None]:
     model = clean_model if clean_model and clean_model.lower() != "auto" else ""
     try:
+        import urllib.parse as _up
+        parsed = _up.urlparse(ollama_url)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+            return text, None
         if not model:
             with urllib.request.urlopen(f"{ollama_url}/api/tags", timeout=2.0) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+                data = json.loads(resp.read(4 * 1024 * 1024).decode("utf-8"))
                 for m in data.get("models") or []:
                     name = str(m.get("name") or m.get("model") or "")
                     if name and "phonon" not in name.lower() and "embed" not in name.lower():
@@ -317,7 +321,7 @@ def _try_ollama_llm_clean(text: str, clean_model: str, ollama_url: str) -> tuple
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=15.0) as resp:
-            out = json.loads(resp.read().decode("utf-8"))
+            out = json.loads(resp.read(4 * 1024 * 1024).decode("utf-8"))
             resp_txt = str(out.get("response") or "").strip()
             if resp_txt:
                 return clean_text_for_speech(resp_txt), model

@@ -10,6 +10,7 @@ import secrets
 from pathlib import Path
 from typing import Any, Literal, Optional
 
+from .fm_core import atomic_write_bytes
 from .fm_paths import FmError
 
 WINDOW_FILE = "file_manager_window.json"
@@ -100,22 +101,7 @@ def read_window_prefs(data_dir: str) -> dict[str, Any]:
 def write_window_prefs(data_dir: str, prefs: dict[str, Any]) -> dict[str, Any]:
     clean = sanitize_window_prefs(prefs)
     os.makedirs(data_dir, exist_ok=True)
-    target = window_file(data_dir)
-    tmp = f"{target}.{os.getpid()}.{secrets.token_hex(4)}.tmp"
-    try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            os.write(fd, json.dumps({"version": 1, **clean}, indent=2).encode("utf-8"))
-        finally:
-            os.close(fd)
-        os.chmod(tmp, 0o600)
-        os.replace(tmp, target)
-    except Exception:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    atomic_write_bytes(window_file(data_dir), json.dumps({"version": 1, **clean}, indent=2).encode("utf-8"), mode=0o600)
     return clean
 
 

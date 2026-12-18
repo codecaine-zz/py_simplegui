@@ -33,9 +33,25 @@ def _safe_json(val: Any) -> str:
     return (
         json.dumps(val, ensure_ascii=False)
         .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
         .replace("\u2028", "\\u2028")
         .replace("\u2029", "\\u2029")
     )
+
+
+def _js_str(val: Any) -> str:
+    """Serialize a Python value as a double-quoted JS string literal safe inside HTML double-quoted attributes."""
+    return _esc(_safe_json("" if val is None else str(val)))
+
+
+def _safe_href(url: Any) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        return "#"
+    low = raw.lower()
+    if low.startswith(("http://", "https://", "mailto:", "#", "/")):
+        return _esc(raw)
+    return "#"
 
 
 def _format_style(c: dict[str, Any], extra: str = "") -> str:
@@ -46,12 +62,12 @@ def _format_style(c: dict[str, Any], extra: str = "") -> str:
         parts.append(f"position:absolute;left:{x}px;top:{y}px;")
     if c.get("width") and not c.get("expand_fill"):
         w = c["width"]
-        parts.append(f"width:{w}px;" if isinstance(w, (int, float)) else f"width:{w};")
+        parts.append(f"width:{int(w) if isinstance(w, int) and not isinstance(w, bool) else _esc(w)}px;" if isinstance(w, (int, float)) else f"width:{_esc(w)};")
     if c.get("expand_fill"):
         parts.append("flex:1 1 auto;width:100%;")
     if c.get("height"):
         h = c["height"]
-        parts.append(f"height:{h}px;" if isinstance(h, (int, float)) else f"height:{h};")
+        parts.append(f"height:{int(h) if isinstance(h, int) and not isinstance(h, bool) else _esc(h)}px;" if isinstance(h, (int, float)) else f"height:{_esc(h)};")
     if c.get("background_color") and c.get("background_color") != "transparent":
         parts.append(f"background-color:{_esc(c['background_color'])};")
     if c.get("font_color"):
@@ -67,7 +83,7 @@ def _format_style(c: dict[str, Any], extra: str = "") -> str:
     if c.get("text_align"):
         parts.append(f"text-align:{_esc(c['text_align'])};")
     if c.get("border_width") is not None:
-        bw = c["border_width"]
+        bw = int(c["border_width"]) if isinstance(c["border_width"], (int, float)) else _esc(c["border_width"])
         bc = _esc(c.get("border_color", "var(--card-border)"))
         bs = _esc(c.get("border_style", "solid"))
         parts.append(f"border:{bw}px {bs} {bc};")
@@ -243,6 +259,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
     t = str(c.get("control_type") or c.get("type") or "label").lower()
     cid = str(c.get("id") or "")
     ecid = _esc(cid)
+    jcid = _js_str(cid)
     text = c.get("text") if c.get("text") not in (None, "") else c.get("value", "")
     style = _format_style(c)
 
@@ -285,57 +302,58 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         vcls = f"sg-btn--{variant} sg-btn--{appearance}" if variant else ""
         loading = bool(c.get("loading", False))
         spinner = '<span class="sg-inline-spin" aria-hidden="true"></span>' if loading else ""
-        extra_click = f"window.sgEmit('{ecid}','click',this.innerText);"
+        extra_click = f"window.sgEmit({jcid},'click',this.innerText);"
         if t == "copy_button":
-            extra_click = f"navigator.clipboard&&navigator.clipboard.writeText({json.dumps(str(c.get('copy_text', text)))});window.sgEmit('{ecid}','click',this.innerText);"
+            extra_click = f"navigator.clipboard&&navigator.clipboard.writeText({_js_str(c.get('copy_text', text))});window.sgEmit({jcid},'click',this.innerText);"
         return (
             f'<button type="button" {a(f"sg-btn {vcls}")} '
-            f'style="{style}" onclick="{_esc(extra_click)}" '
+            f'style="{style}" onclick="{extra_click}" '
             f'data-copy-text="{_esc(c.get("copy_text", ""))}">'
-            f'{spinner}<span>{_esc(text or "Button")}</span></button>'
+            f'{spinner}<span class="sg-btn-label">{_esc(text or "Button")}</span></button>'
         )
 
     if t == "help_button":
         return (
             f'<button type="button" {a("sg-help-btn")} style="{style}" '
             f'aria-label="{_esc(c.get("tooltip") or "Help")}" '
-            f'onclick="window.sgEmit(\'{ecid}\',\'click\',\'help\')">?</button>'
+            f'onclick="window.sgEmit({jcid},\'click\',\'help\')">?</button>'
         )
 
     if t == "badge_button":
         cnt = int(c.get("badge_count", 0))
         return (
             f'<button type="button" {a("sg-btn sg-badge-btn")} style="{style}" '
-            f'onclick="window.sgEmit(\'{ecid}\',\'click\',this.innerText)">'
-            f'<span>{_esc(text)}</span><span class="sg-count-pill">{cnt}</span></button>'
+            f'onclick="window.sgEmit({jcid},\'click\',this.innerText)">'
+            f'<span class="sg-btn-label">{_esc(text)}</span><span class="sg-count-pill">{cnt}</span></button>'
         )
 
     if t == "split_button":
         items = c.get("items") or ["Option 1", "Option 2"]
         opts_html = "".join(
-            f'<button type="button" class="sg-split-item" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(it)))});this.parentElement.hidden=true;">{_esc(it)}</button>'
+            f'<button type="button" class="sg-split-item" onclick="window.sgEmit({jcid},\'click\',{_js_str(it)});this.parentElement.hidden=true;">{_esc(it)}</button>'
             for it in items
         )
         return (
             f'<div {a("sg-split-wrap")} style="{style}">'
-            f'<button type="button" class="sg-btn" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(text)))})">{_esc(text)}</button>'
+            f'<button type="button" class="sg-btn" onclick="window.sgEmit({jcid},\'click\',{_js_str(text)})">{_esc(text)}</button>'
             f'<button type="button" class="sg-btn sg-split-arrow" aria-label="More options" onclick="var m=this.nextElementSibling;m.hidden=!m.hidden;">▾</button>'
             f'<div class="sg-split-menu" hidden>{opts_html}</div></div>'
         )
 
     if t == "image_button":
-        src = _esc(c.get("src", ""))
-        cap = _esc(c.get("caption", text))
+        src = _safe_href(c.get("src", "")) if str(c.get("src", "")).strip().lower().startswith(("http://", "https://", "javascript:", "vbscript:")) else _esc(c.get("src", ""))
+        raw_cap = c.get("caption", text)
+        cap = _esc(raw_cap)
         return (
             f'<button type="button" {a("sg-btn sg-img-btn")} style="{style}" '
-            f'onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(cap)))})">'
+            f'onclick="window.sgEmit({jcid},\'click\',{_js_str(raw_cap)})">'
             f'<img src="{src}" alt="{cap}" class="sg-img-btn-icon"><span>{cap}</span></button>'
         )
 
     if t in ("button_group", "quick_action_bar", "floating_toolbar", "action_row"):
         items = c.get("items") or []
         btns = "".join(
-            f'<button type="button" class="sg-btn sg-btn-group-item" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(it.get("label") if isinstance(it, dict) else it)))})">{_esc((it.get("icon","") + " " + it.get("label","")).strip() if isinstance(it, dict) else it)}</button>'
+            f'<button type="button" class="sg-btn sg-btn-group-item" onclick="window.sgEmit({jcid},\'click\',{_js_str(it.get("label") if isinstance(it, dict) else it)})">{_esc((it.get("icon","") + " " + it.get("label","")).strip() if isinstance(it, dict) else it)}</button>'
             for it in items
         )
         cls_extra = "sg-floating-toolbar" if t == "floating_toolbar" else "sg-btn-group"
@@ -350,7 +368,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
             return (
                 f'<div class="sg-file-field" style="{style}">'
                 f'<input type="text" {a("sg-input")} value="{val}" placeholder="{ph}">'
-                f'<button type="button" class="sg-btn" onclick="window.sgEmit(\'{ecid}\',\'click\',document.getElementById(\'{ecid}\').value)">Browse…</button></div>'
+                f'<button type="button" class="sg-btn" onclick="window.sgEmit({jcid},\'click\',document.getElementById({jcid}).value)">Browse…</button></div>'
             )
         return f'<input type="{itype}" {a(f"sg-input {extra_cls}")} style="{style}" value="{val}" placeholder="{ph}">'
 
@@ -396,7 +414,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         items = c.get("items") or []
         sel = str(c.get("value", items[0] if items else ""))
         rows = "".join(
-            f'<label class="sg-check-wrap"><input type="radio" name="{ecid}" value="{_esc(it)}" {"checked" if str(it)==sel else ""} onchange="window.sgEmit(\'{ecid}\',\'change\',this.value)"><span>{_esc(it)}</span></label>'
+            f'<label class="sg-check-wrap"><input type="radio" name="{ecid}" value="{_esc(it)}" {"checked" if str(it)==sel else ""} onchange="window.sgEmit({jcid},\'change\',this.value)"><span>{_esc(it)}</span></label>'
             for it in items
         )
         return f'<div {a("sg-radio-group")} style="{style}">{rows}</div>'
@@ -430,10 +448,10 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         mult = " multiple" if c.get("multi_select") else ""
         sz = int(c.get("size", 5))
         opts_html = "".join(
-            f'<option value="{_esc(it)}"{" selected" if str(it) in sel_set else ""} ondblclick="window.sgEmit(\'{ecid}\',\'doubleclick\',this.value)">{_esc(it)}</option>'
+            f'<option value="{_esc(it)}"{" selected" if str(it) in sel_set else ""} ondblclick="window.sgEmit({jcid},\'doubleclick\',this.value)">{_esc(it)}</option>'
             for it in items
         )
-        return f'<select {a("sg-listbox")}{mult} size="{sz}" style="{style}" ondblclick="window.sgEmit(\'{ecid}\',\'doubleclick\',this.value)">{opts_html}</select>'
+        return f'<select {a("sg-listbox")}{mult} size="{sz}" style="{style}" ondblclick="window.sgEmit({jcid},\'doubleclick\',this.value)">{opts_html}</select>'
 
     if t in ("segmented_control", "pill_toggle", "mode_control", "icon_segments"):
         items = c.get("items") or []
@@ -444,40 +462,40 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
             active = "true" if idx == sel_idx else "false"
             btns.append(
                 f'<button type="button" class="sg-seg-btn" data-active="{active}" data-idx="{idx}" '
-                f'onclick="var p=this.parentElement;p.querySelectorAll(\'.sg-seg-btn\').forEach(function(b){{b.dataset.active=\'false\'}});this.dataset.active=\'true\';window.sgEmit(\'{ecid}\',\'change\',{_esc(json.dumps(lbl))})">{_esc(lbl)}</button>'
+                f'onclick="var p=this.parentElement;p.querySelectorAll(\'.sg-seg-btn\').forEach(function(b){{b.dataset.active=\'false\'}});this.dataset.active=\'true\';window.sgEmit({jcid},\'change\',{_js_str(lbl)})">{_esc(lbl)}</button>'
             )
         return f'<div {a("sg-segmented")} style="{style}">{"".join(btns)}</div>'
 
     if t in ("slider", "vertical_slider"):
-        mn = c.get("min_value", 0)
-        mx = c.get("max_value", 100)
-        st = c.get("step", 1)
-        val = c.get("value", 50)
+        mn = _esc(c.get("min_value", 0))
+        mx = _esc(c.get("max_value", 100))
+        st = _esc(c.get("step", 1))
+        val = _esc(c.get("value", 50))
         vert = " writing-mode:vertical-lr;direction:rtl;" if t == "vertical_slider" else ""
         return (
             f'<div class="sg-slider-wrap" style="{style}">'
             f'<input type="range" {a("sg-slider")} min="{mn}" max="{mx}" step="{st}" value="{val}" style="{vert}" '
             f'oninput="this.nextElementSibling.textContent=this.value">'
-            f'<span class="sg-slider-val">{_esc(val)}</span></div>'
+            f'<span class="sg-slider-val">{val}</span></div>'
         )
 
     if t == "range_slider":
-        mn = c.get("min_value", 0)
-        mx = c.get("max_value", 100)
-        low = c.get("low", mn)
-        high = c.get("high", mx)
+        mn = _esc(c.get("min_value", 0))
+        mx = _esc(c.get("max_value", 100))
+        low = _esc(c.get("low", c.get("min_value", 0)))
+        high = _esc(c.get("high", c.get("max_value", 100)))
         return (
             f'<div {a("sg-range-dual")} style="{style}">'
-            f'<input type="number" class="sg-input sg-range-num" min="{mn}" max="{mx}" value="{low}" onchange="var p=this.parentElement;var ins=p.querySelectorAll(\'input\');window.sgEmit(\'{ecid}\',\'change\',[Number(ins[0].value),Number(ins[1].value)])">'
+            f'<input type="number" class="sg-input sg-range-num" min="{mn}" max="{mx}" value="{low}" onchange="var p=this.parentElement;var ins=p.querySelectorAll(\'input\');window.sgEmit({jcid},\'change\',[Number(ins[0].value),Number(ins[1].value)])">'
             f'<span>–</span>'
-            f'<input type="number" class="sg-input sg-range-num" min="{mn}" max="{mx}" value="{high}" onchange="var p=this.parentElement;var ins=p.querySelectorAll(\'input\');window.sgEmit(\'{ecid}\',\'change\',[Number(ins[0].value),Number(ins[1].value)])"></div>'
+            f'<input type="number" class="sg-input sg-range-num" min="{mn}" max="{mx}" value="{high}" onchange="var p=this.parentElement;var ins=p.querySelectorAll(\'input\');window.sgEmit({jcid},\'change\',[Number(ins[0].value),Number(ins[1].value)])"></div>'
         )
 
     if t in ("stepper", "number", "number_stepper", "unit_input"):
-        mn = c.get("min_value", 0)
-        mx = c.get("max_value", 999999)
-        st = c.get("step", 1)
-        val = c.get("value", 0)
+        mn = _esc(c.get("min_value", 0))
+        mx = _esc(c.get("max_value", 999999))
+        st = _esc(c.get("step", 1))
+        val = _esc(c.get("value", 0))
         unit = f'<span class="sg-unit-tag">{_esc(c.get("unit", ""))}</span>' if t == "unit_input" and c.get("unit") else ""
         return (
             f'<div class="sg-stepper-wrap" style="{style}">'
@@ -537,7 +555,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         sel = str(c.get("value", colors[0] if colors else ""))
         swatches = "".join(
             f'<button type="button" class="sg-swatch" style="background:{_esc(col)}" data-active="{str(col==sel).lower()}" '
-            f'aria-label="Color {_esc(col)}" onclick="window.sgEmit(\'{ecid}\',\'change\',{_esc(json.dumps(str(col)))})"></button>'
+            f'aria-label="Color {_esc(col)}" onclick="window.sgEmit({jcid},\'change\',{_js_str(col)})"></button>'
             for col in colors
         )
         return f'<div {a("sg-swatch-row")} style="{style}">{swatches}</div>'
@@ -571,14 +589,14 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         )
 
     if t == "link":
-        href = _esc(c.get("url", "#"))
+        href = _safe_href(c.get("url", "#"))
         return f'<a {a("sg-link")} href="{href}" style="{style}">{_esc(text)}</a>'
 
     if t == "pin_code":
         digits = int(c.get("digits", 4))
         boxes = "".join(
             f'<input type="text" maxlength="1" class="sg-input sg-pin-box" inputmode="numeric" '
-            f'oninput="var p=this.parentElement;if(this.value&&this.nextElementSibling)this.nextElementSibling.focus();var v=Array.from(p.querySelectorAll(\'input\')).map(function(x){{return x.value}}).join(\'\');window.sgEmit(\'{ecid}\',\'change\',v);">'
+            f'oninput="var p=this.parentElement;if(this.value&&this.nextElementSibling)this.nextElementSibling.focus();var v=Array.from(p.querySelectorAll(\'input\')).map(function(x){{return x.value}}).join(\'\');window.sgEmit({jcid},\'change\',v);">'
             for _ in range(digits)
         )
         return f'<div {a("sg-pin-wrap")} style="{style}">{boxes}</div>'
@@ -586,7 +604,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
     if t == "breadcrumbs":
         items = c.get("items") or []
         crumbs = ' <span class="sg-crumb-sep">/</span> '.join(
-            f'<button type="button" class="sg-crumb-btn" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(it)))})">{_esc(it)}</button>'
+            f'<button type="button" class="sg-crumb-btn" onclick="window.sgEmit({jcid},\'click\',{_js_str(it)})">{_esc(it)}</button>'
             for it in items
         )
         return f'<nav {a("sg-breadcrumbs")} aria-label="Breadcrumb" style="{style}">{crumbs}</nav>'
@@ -596,7 +614,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         cur = max(1, int(c.get("current_page", 1)))
         btns = "".join(
             f'<button type="button" class="sg-page-btn" data-active="{str(p==cur).lower()}" data-page="{p}" '
-            f'onclick="var parent=this.parentElement;parent.querySelectorAll(\'.sg-page-btn\').forEach(function(b){{b.dataset.active=\'false\'}});this.dataset.active=\'true\';window.sgEmit(\'{ecid}\',\'change\',{p})">{p}</button>'
+            f'onclick="var parent=this.parentElement;parent.querySelectorAll(\'.sg-page-btn\').forEach(function(b){{b.dataset.active=\'false\'}});this.dataset.active=\'true\';window.sgEmit({jcid},\'change\',{p})">{p}</button>'
             for p in range(1, min(total, 12) + 1)
         )
         return f'<div {a("sg-pagination")} style="{style}">{btns}</div>'
@@ -606,21 +624,24 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         rows = c.get("rows") or []
         show_chk = bool(c.get("checkbox_selection", False))
         ths = ('<th scope="col" class="sg-tbl-chk-col"><input type="checkbox" aria-label="Select all"></th>' if show_chk else "") + "".join(
-            f'<th scope="col" data-col-idx="{idx}" onclick="window.SimpleGUI&&window.SimpleGUI.sortTable(\'{ecid}\',{idx})">{_esc(h)}</th>'
+            f'<th scope="col" data-col-idx="{idx}" onclick="window.SimpleGUI&&window.SimpleGUI.sortTable({jcid},{idx})">{_esc(h)}</th>'
             for idx, h in enumerate(headers)
         )
         trs = []
         for r_idx, row in enumerate(rows):
-            pid = _esc(row[0] if row else r_idx)
+            raw_pid = row[0] if row else r_idx
+            pid = _esc(raw_pid)
+            jpid = _js_str(raw_pid)
             chk_td = f'<td class="sg-tbl-chk-col"><input type="checkbox" data-row-pid="{pid}"></td>' if show_chk else ""
             tds = "".join(f"<td>{_esc(cell)}</td>" for cell in row)
             trs.append(
-                f'<tr data-pid="{pid}" onclick="window.SimpleGUI&&window.SimpleGUI.selectTableRow(\'{ecid}\',this,\'{pid}\')" '
-                f'ondblclick="window.sgEmit(\'{ecid}\',\'doubleclick\',\'{pid}\')">{chk_td}{tds}</tr>'
+                f'<tr data-pid="{pid}" onclick="window.SimpleGUI&&window.SimpleGUI.selectTableRow({jcid},this,{jpid})" '
+                f'ondblclick="window.sgEmit({jcid},\'doubleclick\',{jpid})">{chk_td}{tds}</tr>'
             )
         caption = _esc(c.get("title", "Data table"))
+        chk_attr = ' data-checkbox-selection="true"' if show_chk else ""
         return (
-            f'<div {a("sg-table-wrapper")} tabindex="0" role="region" aria-label="{caption}" style="{style}">'
+            f'<div {a("sg-table-wrapper")}{chk_attr} tabindex="0" role="region" aria-label="{caption}" style="{style}">'
             f'<table class="sg-table"><thead><tr>{ths}</tr></thead><tbody>{"".join(trs)}</tbody></table></div>'
         )
 
@@ -634,7 +655,10 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
 
     if t in ("console", "terminal_view", "log_viewer"):
         lines = c.get("lines") or ([text] if text else [])
-        content = "\n".join(_esc(l if isinstance(l, str) else f"[{l.get('level','INFO')}] {l.get('message','')}") for l in lines)
+        content = "\n".join(
+            _esc(f"[{l.get('level','INFO')}] {l.get('message','')}" if isinstance(l, dict) else l)
+            for l in lines
+        )
         return f'<pre {a("sg-console")} style="{style}">{content}</pre>'
 
     if t in ("code_view", "code_editor", "code_studio", "code_snippet"):
@@ -684,7 +708,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
     if t == "list_group":
         items = c.get("items") or []
         lis = "".join(
-            f'<button type="button" class="sg-list-group-item" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(it.get("title") if isinstance(it, dict) else it)))})">'
+            f'<button type="button" class="sg-list-group-item" onclick="window.sgEmit({jcid},\'click\',{_js_str(it.get("title") if isinstance(it, dict) else it)})">'
             f'<span>{_esc(it.get("title") if isinstance(it, dict) else it)}</span>'
             f'<span class="sg-count-pill">{_esc(it.get("badge","") if isinstance(it, dict) else "")}</span></button>'
             for it in items
@@ -694,7 +718,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
     if t == "nav_rail":
         items = c.get("items") or []
         btns = "".join(
-            f'<button type="button" class="sg-nav-rail-item" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(it.get("label") if isinstance(it, dict) else it)))})">'
+            f'<button type="button" class="sg-nav-rail-item" onclick="window.sgEmit({jcid},\'click\',{_js_str(it.get("label") if isinstance(it, dict) else it)})">'
             f'<span>{_esc(it.get("icon","•") if isinstance(it, dict) else "•")}</span>'
             f'<span>{_esc(it.get("label","") if isinstance(it, dict) else it)}</span></button>'
             for it in items
@@ -720,7 +744,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
             tid = f"{ecid}_tab_{idx}"
             tbtns.append(
                 f'<button type="button" role="tab" id="{tid}" aria-selected="{"true" if is_sel else "false"}" '
-                f'onclick="window.SimpleGUI&&window.SimpleGUI.activateTab(\'{ecid}\',{idx})">{_esc(tname)}</button>'
+                f'onclick="window.SimpleGUI&&window.SimpleGUI.activateTab({jcid},{idx})">{_esc(tname)}</button>'
             )
             p_html = panels[idx] if idx < len(panels) else ""
             hid = "" if is_sel else " hidden"
@@ -749,7 +773,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         return (
             f'<div {a("sg-composer")} style="{style}">'
             f'<textarea class="sg-textarea sg-composer-input" placeholder="{ph}" rows="2"></textarea>'
-            f'<button type="button" class="sg-btn sg-btn--primary" onclick="var ta=this.previousElementSibling;window.sgEmit(\'{ecid}\',\'click\',ta.value);ta.value=\'\';">Send</button></div>'
+            f'<button type="button" class="sg-btn sg-btn--primary" onclick="var ta=this.previousElementSibling;window.sgEmit({jcid},\'click\',ta.value);ta.value=\'\';">Send</button></div>'
         )
 
     if t == "kanban_board":
@@ -758,7 +782,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         for col in cols:
             cname = _esc(col.get("title", "Column"))
             cards = "".join(
-                f'<div class="sg-kanban-card" draggable="true" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(cd)))})">{_esc(cd.get("title") if isinstance(cd, dict) else cd)}</div>'
+                f'<div class="sg-kanban-card" draggable="true" onclick="window.sgEmit({jcid},\'click\',{_js_str(cd)})">{_esc(cd.get("title") if isinstance(cd, dict) else cd)}</div>'
                 for cd in (col.get("cards") or [])
             )
             col_html.append(f'<div class="sg-kanban-col"><div class="sg-kanban-col-hdr">{cname}</div>{cards}</div>')
@@ -780,7 +804,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
                 else:
                     full_cmd = f"{m.get('label', '')} > {it}"
                     mitems.append(
-                        f'<button type="button" class="sg-menu-item" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(full_cmd))});this.parentElement.hidden=true;">{_esc(it)}</button>'
+                        f'<button type="button" class="sg-menu-item" onclick="window.sgEmit({jcid},\'click\',{_js_str(full_cmd)});this.parentElement.hidden=true;">{_esc(it)}</button>'
                     )
             mhtml.append(
                 f'<div class="sg-menu-group">'
@@ -792,7 +816,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
     if t == "toolbar":
         items = c.get("items") or []
         btns = "".join(
-            f'<button type="button" class="sg-tb-btn" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(it)))})">{_esc(it)}</button>'
+            f'<button type="button" class="sg-tb-btn" onclick="window.sgEmit({jcid},\'click\',{_js_str(it)})">{_esc(it)}</button>'
             for it in items
         )
         return f'<div {a("sg-toolbar")} style="{style}">{btns}</div>'
@@ -815,9 +839,9 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
                 if isinstance(n, dict):
                     lbl = _esc(n.get("label", n.get("name", "")))
                     ch = _render_nodes(n.get("children") or [])
-                    items_html.append(f'<li><button type="button" class="sg-tree-node" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(n.get("label",""))))})">{lbl}</button>{ch}</li>')
+                    items_html.append(f'<li><button type="button" class="sg-tree-node" onclick="window.sgEmit({jcid},\'click\',{_js_str(n.get("label",""))})">{lbl}</button>{ch}</li>')
                 else:
-                    items_html.append(f'<li><button type="button" class="sg-tree-node" onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(n)))})">{_esc(n)}</button></li>')
+                    items_html.append(f'<li><button type="button" class="sg-tree-node" onclick="window.sgEmit({jcid},\'click\',{_js_str(n)})">{_esc(n)}</button></li>')
             return f'<ul class="sg-tree-list">{"".join(items_html)}</ul>'
         return f'<div {a("sg-tree-wrap")} style="{style}">{_render_nodes(nodes)}</div>'
 
@@ -866,16 +890,16 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
 
     if t == "form_slider":
         lbl = _esc(c.get("label", ""))
-        val = c.get("value", 50)
+        val = _esc(c.get("value", 50))
         return (
             f'<div class="sg-form-row"><label class="sg-form-label" for="{ecid}">{lbl}</label>'
-            f'<input type="range" {a("sg-slider")} min="{c.get("min_value",0)}" max="{c.get("max_value",100)}" value="{val}" style="{style}" oninput="this.nextElementSibling.textContent=this.value">'
-            f'<span class="sg-slider-val">{_esc(val)}</span></div>'
+            f'<input type="range" {a("sg-slider")} min="{_esc(c.get("min_value",0))}" max="{_esc(c.get("max_value",100))}" value="{val}" style="{style}" oninput="this.nextElementSibling.textContent=this.value">'
+            f'<span class="sg-slider-val">{val}</span></div>'
         )
 
     if t == "form_number":
         lbl = _esc(c.get("label", ""))
-        val = c.get("value", 0)
+        val = _esc(c.get("value", 0))
         return f'<div class="sg-form-row"><label class="sg-form-label" for="{ecid}">{lbl}</label><input type="number" {a("sg-input")} value="{val}" style="{style}"></div>'
 
     if t == "form_date_picker":
@@ -902,7 +926,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
 
     if t == "form_link":
         lbl = _esc(c.get("label", ""))
-        href = _esc(c.get("url", "#"))
+        href = _safe_href(c.get("url", "#"))
         return f'<div class="sg-form-row"><span class="sg-form-label">{lbl}</span><a {a("sg-link")} href="{href}" style="{style}">{_esc(text)}</a></div>'
 
     return f'<div {a("sg-generic")} style="{style}">{_esc(text)}</div>'
@@ -960,7 +984,9 @@ def _render_section(sec: dict[str, Any], controls_by_id: dict[str, dict[str, Any
         return f'<div class="{cls}">{row_html}</div>'
 
     if stype == "tabs":
-        cid = _esc(sec.get("id", "tabs"))
+        raw_cid = sec.get("id", "tabs")
+        cid = _esc(raw_cid)
+        jcid = _js_str(raw_cid)
         tabs = sec.get("tabs", [])
         sel_idx = int(sec.get("selected_index", 0))
         tbtns = []
@@ -970,7 +996,7 @@ def _render_section(sec: dict[str, Any], controls_by_id: dict[str, dict[str, Any
             tid = f"{cid}_tab_{idx}"
             tbtns.append(
                 f'<button type="button" role="tab" id="{tid}" aria-selected="{"true" if is_sel else "false"}" '
-                f'onclick="window.SimpleGUI&&window.SimpleGUI.activateTab(\'{cid}\',{idx})">{_esc(tab.get("title", f"Tab {idx+1}"))}</button>'
+                f'onclick="window.SimpleGUI&&window.SimpleGUI.activateTab({jcid},{idx})">{_esc(tab.get("title", f"Tab {idx+1}"))}</button>'
             )
             panel_inner = "".join(
                 _render_section(s, controls_by_id, theme, False, False)
@@ -994,7 +1020,7 @@ def _render_section(sec: dict[str, Any], controls_by_id: dict[str, dict[str, Any
     return ""
 
 
-def generate_window_html(win: Any, *, hosted_mode: bool = False) -> str:
+def generate_window_html(win: Any, *, hosted_mode: bool = False, host_token: str | None = None) -> str:
     """Render the complete self-contained HTML5 document for `SimpleWindow`."""
     theme = get_theme(win.theme)
     bg = win.background_color or theme.get("background_color", "#161618")
@@ -1015,7 +1041,8 @@ def generate_window_html(win: Any, *, hosted_mode: bool = False) -> str:
     fx_head = ""
     fx_attrs_str = ""
     if has_fx:
-        fx_head = f'<style id="simplegui-fx-vars">:root {{ {fx_css_vars(theme)} }}</style>\n'
+        safe_fx_vars = re.sub(r"</style", "", fx_css_vars(theme), flags=re.IGNORECASE)
+        fx_head = f'<style id="simplegui-fx-vars">:root {{ {safe_fx_vars} }}</style>\n'
         if fx_mode != "off":
             fx_head += f'<style id="simplegui-fx-css">\n{get_fx_css()}\n</style>\n<script>{get_fx_pointer_js()}</script>\n'
         attrs_dict = fx_root_attrs(theme, fx_mode)
@@ -1056,7 +1083,7 @@ def generate_window_html(win: Any, *, hosted_mode: bool = False) -> str:
         if k.startswith("shortcut_")
     ]
     custom_scripts_html = "\n".join(
-        f"<script>\n{str(s).replace('</script', '<\\\\/script')}\n</script>"
+        f"<script>\n{re.sub(r'</script', r'<\\/script', str(s), flags=re.IGNORECASE)}\n</script>"
         for s in getattr(win, "custom_scripts", [])
     )
 
@@ -1539,6 +1566,7 @@ html, body {{
 <script>
 (function() {{
   var IS_HOSTED = {"true" if hosted_mode else "false"};
+  var SG_TOKEN = {_safe_json(host_token or getattr(win, "_host_token", "") or "")};
   var pendingCalls = [];
 
   function dispatchBridgeCall(method, args) {{
@@ -1546,9 +1574,11 @@ html, body {{
       return window.pywebview.api.invoke(method, JSON.stringify(args || []));
     }}
     if (IS_HOSTED) {{
+      var hdrs = {{ "Content-Type": "application/json" }};
+      if (SG_TOKEN) hdrs["X-SG-Token"] = SG_TOKEN;
       return fetch("/__sg_rpc", {{
         method: "POST",
-        headers: {{ "Content-Type": "application/json" }},
+        headers: hdrs,
         body: JSON.stringify({{ name: method, args: args || [] }})
       }}).then(function(r) {{ return r.json(); }}).catch(function() {{ return null; }});
     }}
@@ -1575,7 +1605,8 @@ html, body {{
 
   if (IS_HOSTED && typeof window.EventSource === "function") {{
     try {{
-      var es = new EventSource("/__sg_events");
+      var evUrl = "/__sg_events" + (SG_TOKEN ? ("?token=" + encodeURIComponent(SG_TOKEN)) : "");
+      var es = new EventSource(evUrl);
       es.onmessage = function(ev) {{
         try {{
           var msg = JSON.parse(ev.data);
@@ -1588,8 +1619,13 @@ html, body {{
   }}
 
   var lastSync = {{}};
+  var debounceTimers = {{}};
   function emitChange(el) {{
     if (!el || !el.id) return;
+    if (debounceTimers[el.id]) {{
+      clearTimeout(debounceTimers[el.id]);
+      delete debounceTimers[el.id];
+    }}
     var val;
     if (el.tagName === "SELECT" && el.multiple) {{
       val = Array.from(el.selectedOptions).map(function(o) {{ return o.value; }});
@@ -1607,7 +1643,10 @@ html, body {{
 
   document.addEventListener("input", function(e) {{
     var t = e.target;
-    if (t && t.id && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) emitChange(t);
+    if (t && t.id && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) {{
+      if (debounceTimers[t.id]) clearTimeout(debounceTimers[t.id]);
+      debounceTimers[t.id] = setTimeout(function() {{ emitChange(t); }}, 100);
+    }}
   }});
   document.addEventListener("change", function(e) {{
     var t = e.target;
@@ -1703,6 +1742,15 @@ html, body {{
       root.style.setProperty("--fg", t.font_color);
       root.style.setProperty("--theme-fg", t.font_color);
       root.style.setProperty("--accent", t.accent_color);
+      if (t.accent_color && typeof t.accent_color === "string" && t.accent_color[0] === "#") {{
+        var hex = t.accent_color.slice(1);
+        if (hex.length === 3) hex = hex[0]+hex[0]+hex[1]+hex[1]+hex[2]+hex[2];
+        if (hex.length === 6) {{
+          var r = parseInt(hex.slice(0,2), 16), g = parseInt(hex.slice(2,4), 16), b = parseInt(hex.slice(4,6), 16);
+          var lum = (0.299*r + 0.587*g + 0.114*b) / 255;
+          root.style.setProperty("--accent-fg", lum > 0.58 ? "#000000" : "#ffffff");
+        }}
+      }}
       root.style.setProperty("--accent-2", t.secondary_accent || t.accent_color);
       root.style.setProperty("--card-bg", t.card_background);
       root.style.setProperty("--card-border", t.card_border);
@@ -1744,26 +1792,40 @@ html, body {{
       if (!wrap) return;
       var tbody = wrap.querySelector("tbody");
       if (!tbody) return;
+      var domColIdx = wrap.dataset.checkboxSelection === "true" ? (colIdx + 1) : colIdx;
       var asc = wrap.dataset.sortCol === String(colIdx) ? wrap.dataset.sortDir !== "asc" : true;
       wrap.dataset.sortCol = String(colIdx);
       wrap.dataset.sortDir = asc ? "asc" : "desc";
       var rows = Array.from(tbody.querySelectorAll("tr"));
       rows.sort(function(a, b) {{
-        var av = (a.children[colIdx] && a.children[colIdx].textContent || "").trim();
-        var bv = (b.children[colIdx] && b.children[colIdx].textContent || "").trim();
+        var av = (a.children[domColIdx] && a.children[domColIdx].textContent || "").trim();
+        var bv = (b.children[domColIdx] && b.children[domColIdx].textContent || "").trim();
         var na = Number(av), nb = Number(bv);
         var cmp = (!isNaN(na) && !isNaN(nb) && av !== "" && bv !== "") ? (na - nb) : av.localeCompare(bv);
         return asc ? cmp : -cmp;
       }});
-      rows.forEach(function(r) {{ tbody.appendChild(r); }});
+      var frag = document.createDocumentFragment();
+      rows.forEach(function(r) {{ frag.appendChild(r); }});
+      tbody.appendChild(frag);
     }},
     updateControl: function(id, patch) {{
       var el = document.getElementById(id);
       if (!el || !patch) return;
+      if (patch.options !== undefined && el.tagName === "SELECT") {{
+        var prev = patch.value !== undefined ? String(patch.value) : el.value;
+        el.innerHTML = "";
+        patch.options.forEach(function(opt) {{
+          var o = document.createElement("option");
+          o.value = String(opt);
+          o.textContent = String(opt);
+          if (String(opt) === prev) o.selected = true;
+          el.appendChild(o);
+        }});
+      }}
       if (patch.text !== undefined) {{
         if (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT") el.value = String(patch.text);
         else if (el.classList.contains("sg-btn")) {{
-          var sp = el.querySelector("span:last-child");
+          var sp = el.querySelector(".sg-btn-label") || el.querySelector("span:first-child");
           if (sp) sp.textContent = String(patch.text); else el.textContent = String(patch.text);
         }} else el.textContent = String(patch.text);
       }}
@@ -1779,34 +1841,35 @@ html, body {{
       if (patch.readOnly !== undefined) el.readOnly = Boolean(patch.readOnly);
       if (patch.placeholder !== undefined) el.placeholder = String(patch.placeholder);
       if (patch.tooltip !== undefined) el.title = String(patch.tooltip);
-      if (patch.options !== undefined && el.tagName === "SELECT") {{
-        var prev = el.value;
-        el.innerHTML = "";
-        patch.options.forEach(function(opt) {{
-          var o = document.createElement("option");
-          o.value = String(opt);
-          o.textContent = String(opt);
-          if (String(opt) === prev) o.selected = true;
-          el.appendChild(o);
-        }});
-      }}
       if (patch.tableRows !== undefined) {{
         var tbody = el.querySelector("tbody");
         if (tbody) {{
-          tbody.innerHTML = "";
+          var hasChk = el.dataset.checkboxSelection === "true";
+          var frag = document.createDocumentFragment();
           patch.tableRows.forEach(function(row, idx) {{
             var tr = document.createElement("tr");
             var pid = row && row.length ? String(row[0]) : String(idx);
             tr.dataset.pid = pid;
             tr.onclick = function() {{ window.SimpleGUI.selectTableRow(id, tr, pid); }};
             tr.ondblclick = function() {{ window.sgEmit(id, "doubleclick", pid); }};
+            if (hasChk) {{
+              var chkTd = document.createElement("td");
+              chkTd.className = "sg-tbl-chk-col";
+              var chk = document.createElement("input");
+              chk.type = "checkbox";
+              chk.dataset.rowPid = pid;
+              chkTd.appendChild(chk);
+              tr.appendChild(chkTd);
+            }}
             (row || []).forEach(function(cell) {{
               var td = document.createElement("td");
               td.textContent = cell == null ? "" : String(cell);
               tr.appendChild(td);
             }});
-            tbody.appendChild(tr);
+            frag.appendChild(tr);
           }});
+          tbody.innerHTML = "";
+          tbody.appendChild(frag);
         }}
       }}
       if (patch.activityItem) {{

@@ -48,11 +48,14 @@ def _parse_target_args(positionals: list[str]) -> tuple[str, str | None, str | N
 
 
 def _query_doh(domain: str, qtype: str, doh_url: str) -> list[dict[str, Any]]:
+    parsed = urllib.parse.urlparse(doh_url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+        return []
     url = f"{doh_url}?name={urllib.parse.quote(domain)}&type={urllib.parse.quote(qtype)}"
     req = urllib.request.Request(url, headers={"Accept": "application/dns-json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+            payload = json.loads(resp.read(1024 * 1024).decode("utf-8"))
         return list(payload.get("Answer") or [])
     except Exception:
         return []

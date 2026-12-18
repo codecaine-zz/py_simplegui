@@ -28,7 +28,7 @@ def create_enterprise_parity_showcase() -> SimpleWindow:
             )
             win.node_graph(
                 [
-                    {"id": "n1", "label": "Ingest", "status": "ok"},
+                    {"id": "n1", "label": "Ingest", "status": "success"},
                     {"id": "n2", "label": "Transform", "status": "running"},
                     {"id": "n3", "label": "Export", "status": "idle"},
                 ],

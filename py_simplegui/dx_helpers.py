@@ -44,7 +44,7 @@ AUTOFORM_PRESETS: dict[str, dict[str, Any]] = {
 NODE_GRAPH_PRESETS: dict[str, dict[str, Any]] = {
     "etl_pipeline": {
         "nodes": [
-            {"id": "src", "label": "SQLite Source", "status": "ok"},
+            {"id": "src", "label": "SQLite Source", "status": "success"},
             {"id": "xfm", "label": "Transform & Validate", "status": "running"},
             {"id": "dst", "label": "Parquet Export", "status": "idle"},
         ],
@@ -104,11 +104,11 @@ def compile_query_predicate(query: dict[str, Any]) -> Callable[[dict[str, Any]],
     return _pred
 
 
-def compile_query_sql(query: dict[str, Any], dialect: str = "sqlite") -> dict[str, Any]:
+def compile_query_sql(query: dict[str, Any], dialect: str = "sqlite", _params: list[Any] | None = None) -> dict[str, Any]:
     """Compile a query group into parameterized SQL `{sql, params}`."""
     combinator = "OR" if str(query.get("combinator", "and")).lower() == "or" else "AND"
     rules = query.get("rules") or []
-    params: list[Any] = []
+    params: list[Any] = _params if _params is not None else []
     clauses: list[str] = []
 
     def _placeholder(idx: int) -> str:
@@ -118,14 +118,20 @@ def compile_query_sql(query: dict[str, Any], dialect: str = "sqlite") -> dict[st
 
     for r in rules:
         if "rules" in r:
-            sub = compile_query_sql(r, dialect=dialect)
+            sub = compile_query_sql(r, dialect=dialect, _params=params)
             if sub["sql"]:
                 clauses.append(f"({sub['sql']})")
-                params.extend(sub["params"])
             continue
-        field = "".join(ch for ch in str(r.get("field", "col")) if ch.isalnum() or ch == "_")
+        field = "".join(ch for ch in str(r.get("field", "col")) if ch.isalnum() or ch == "_") or "col"
         op = str(r.get("op", "eq")).lower()
         val = r.get("value")
+        if op == "in" and isinstance(val, (list, tuple)) and val:
+            phs = []
+            for item in val:
+                params.append(item)
+                phs.append(_placeholder(len(params)))
+            clauses.append(f"{field} IN ({', '.join(phs)})")
+            continue
         p_idx = len(params) + 1
         ph = _placeholder(p_idx)
         if op in ("eq", "=", "=="):
@@ -180,12 +186,20 @@ def describe_cron(expr: str) -> str:
 def _cron_field_matches(field_expr: str, value: int, min_v: int, max_v: int) -> bool:
     for part in field_expr.split(","):
         part = part.strip()
+        if not part:
+            continue
         if part == "*":
             return True
         if "/" in part:
             base, step_s = part.split("/", 1)
             step = max(1, int(step_s))
-            start, end = (min_v, max_v) if base == "*" else (int(base.split("-")[0]), int(base.split("-")[1]) if "-" in base else max_v)
+            if base == "*":
+                start, end = min_v, max_v
+            elif "-" in base:
+                lo_s, hi_s = base.split("-", 1)
+                start, end = int(lo_s), int(hi_s)
+            else:
+                start, end = int(base), max_v
             if start <= value <= end and (value - start) % step == 0:
                 return True
         elif "-" in part:
@@ -205,19 +219,28 @@ def get_next_cron_runs(expr: str, count: int = 5, start_from: _dt.datetime | Non
     m_f, h_f, dom_f, mon_f, dow_f = parts
     cur = (start_from or _dt.datetime.now()).replace(second=0, microsecond=0) + _dt.timedelta(minutes=1)
     out: list[str] = []
-    checks = 0
-    while len(out) < count and checks < 60 * 24 * 62:
-        checks += 1
-        py_dow = (cur.weekday() + 1) % 7  # 0 = Sunday
-        if (
-            _cron_field_matches(m_f, cur.minute, 0, 59)
-            and _cron_field_matches(h_f, cur.hour, 0, 23)
-            and _cron_field_matches(dom_f, cur.day, 1, 31)
-            and _cron_field_matches(mon_f, cur.month, 1, 12)
-            and _cron_field_matches(dow_f, py_dow, 0, 6)
-        ):
-            out.append(cur.isoformat(timespec="minutes"))
-        cur += _dt.timedelta(minutes=1)
+    limit_dt = cur + _dt.timedelta(days=366 * 4)
+    try:
+        while len(out) < count and cur < limit_dt:
+            if not _cron_field_matches(mon_f, cur.month, 1, 12):
+                # Jump to first day of next month
+                nxt_mon = cur.month + 1
+                nxt_year = cur.year + (1 if nxt_mon > 12 else 0)
+                nxt_mon = 1 if nxt_mon > 12 else nxt_mon
+                cur = cur.replace(year=nxt_year, month=nxt_mon, day=1, hour=0, minute=0)
+                continue
+            py_dow = (cur.weekday() + 1) % 7  # 0 = Sunday
+            if not (_cron_field_matches(dom_f, cur.day, 1, 31) and _cron_field_matches(dow_f, py_dow, 0, 6)):
+                cur = (cur + _dt.timedelta(days=1)).replace(hour=0, minute=0)
+                continue
+            if not _cron_field_matches(h_f, cur.hour, 0, 23):
+                cur = (cur + _dt.timedelta(hours=1)).replace(minute=0)
+                continue
+            if _cron_field_matches(m_f, cur.minute, 0, 59):
+                out.append(cur.isoformat(timespec="minutes"))
+            cur += _dt.timedelta(minutes=1)
+    except ValueError as exc:
+        raise ValueError(f"Invalid cron expression {expr!r}: {exc}") from exc
     return out
 
 
@@ -259,6 +282,7 @@ def encode_qr_matrix(text: str, size: int = 21) -> list[list[int]]:
 
 def encode_qr_svg(text: str, pixel_size: int = 140) -> str:
     """Render an inline SVG QR-style matrix for `text`."""
+    px = max(16, int(pixel_size))
     mat = encode_qr_matrix(text)
     n = len(mat)
     rects = []
@@ -267,7 +291,7 @@ def encode_qr_svg(text: str, pixel_size: int = 140) -> str:
             if bit:
                 rects.append(f'<rect x="{c}" y="{r}" width="1" height="1" fill="currentColor"/>')
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{pixel_size}" height="{pixel_size}" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{px}" height="{px}" '
         f'viewBox="-2 -2 {n + 4} {n + 4}" role="img" aria-label="QR code for {_html.escape(text, quote=True)}" '
         f'style="background:#ffffff;color:#0f172a;border-radius:8px;">{"".join(rects)}</svg>'
     )
@@ -299,7 +323,8 @@ def build_auto_form(
         elif ftype == "password":
             ref = win.add_form_password(f"{label}:", key, str(default))
         elif ftype == "slider":
-            ref = win.add_form_slider(f"{label}:", key, default or 50, cfg.get("min", 0), cfg.get("max", 100))
+            slider_val = default if (default is not None and default != "") else 50
+            ref = win.add_form_slider(f"{label}:", key, slider_val, cfg.get("min", 0), cfg.get("max", 100))
         else:
             ref = win.add_form_field(f"{label}:", key, str(default))
         refs[key] = ref

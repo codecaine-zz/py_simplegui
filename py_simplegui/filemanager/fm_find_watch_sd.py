@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as _dt
 import fnmatch
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -26,9 +27,12 @@ from .fm_core import (
     assert_creatable,
     assert_folder,
     assert_modifiable,
+    assert_modifiable_target,
+    atomic_write_bytes,
     copy_tree,
     move_tree,
     path_api,
+    safe_save_text,
 )
 from .fm_paths import FmError, extension_of, format_size, is_hidden_name, split_name, unique_name
 from .fm_trash import delete_permanently, move_to_trash
@@ -101,7 +105,10 @@ def _find_walk(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     results = []
     scanned = 0
     truncated = False
-    rx = re.compile(pattern, re.IGNORECASE) if (pattern and bool(b.get("regex"))) else None
+    try:
+        rx = re.compile(pattern, re.IGNORECASE) if (pattern and bool(b.get("regex"))) else None
+    except re.error as exc:
+        raise FmError("BAD_REGEX", f"Invalid regular expression: {exc}") from exc
 
     root_depth = root.rstrip(os.sep).count(os.sep)
     for cur_dir, dirs, files in os.walk(root):
@@ -218,7 +225,10 @@ def _op_find_grep(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     if not query:
         raise FmError("BAD_REQUEST", "Type text to search for inside files.")
     flags = 0 if b.get("matchCase") else re.IGNORECASE
-    rx = re.compile(query if b.get("regex") else re.escape(query), flags)
+    try:
+        rx = re.compile(query if b.get("regex") else re.escape(query), flags)
+    except re.error as exc:
+        raise FmError("BAD_REGEX", f"Invalid regular expression: {exc}") from exc
     matches = []
     for cur_dir, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
@@ -227,7 +237,7 @@ def _op_find_grep(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
                 continue
             p = os.path.join(cur_dir, fname)
             try:
-                if os.path.getsize(p) > 2 * 1024 * 1024:
+                if os.path.islink(p) or os.path.getsize(p) > 2 * 1024 * 1024:
                     continue
                 with open(p, "rb") as f:
                     raw = f.read()
@@ -255,6 +265,8 @@ def _op_find_dupes(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
                 continue
             p = os.path.join(r, f)
             try:
+                if os.path.islink(p):
+                    continue
                 sz = os.path.getsize(p)
             except OSError:
                 continue
@@ -264,41 +276,67 @@ def _op_find_dupes(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     for sz, paths in by_size.items():
         if len(paths) < 2:
             continue
-        by_hash: dict[str, list[str]] = {}
+        by_prefix: dict[bytes, list[str]] = {}
         for p in paths:
-            h = hashlib.sha256()
             try:
                 with open(p, "rb") as f:
-                    while True:
-                        buf = f.read(65536)
-                        if not buf:
-                            break
-                        h.update(buf)
-                by_hash.setdefault(h.hexdigest(), []).append(p)
+                    pre = hashlib.sha256(f.read(4096)).digest()
+                by_prefix.setdefault(pre, []).append(p)
             except OSError:
                 pass
-        for digest, dpaths in by_hash.items():
-            if len(dpaths) >= 2:
-                groups.append({"hash": digest, "size": sz, "wastedBytes": sz * (len(dpaths) - 1), "paths": dpaths})
+        for pgroup in by_prefix.values():
+            if len(pgroup) < 2:
+                continue
+            if sz <= 4096:
+                for p in pgroup:
+                    pass
+            by_hash: dict[str, list[str]] = {}
+            for p in pgroup:
+                h = hashlib.sha256()
+                try:
+                    with open(p, "rb") as f:
+                        while True:
+                            buf = f.read(65536)
+                            if not buf:
+                                break
+                            h.update(buf)
+                    by_hash.setdefault(h.hexdigest(), []).append(p)
+                except OSError:
+                    pass
+            for digest, dpaths in by_hash.items():
+                if len(dpaths) >= 2:
+                    groups.append({"hash": digest, "size": sz, "wastedBytes": sz * (len(dpaths) - 1), "paths": dpaths})
     groups.sort(key=lambda g: g["wastedBytes"], reverse=True)
     return {"groups": groups[:200], "totalGroups": len(groups)}
 
 
 def _op_find_largest(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     root = absolute_path(ctx, b.get("root") or b.get("path") or ctx.home)
-    limit = min(200, int(b.get("limit") or 50))
-    items = []
+    limit = min(200, max(1, int(b.get("limit") or 50)))
+    heap: list[tuple[int, str, str]] = []
+    scanned = 0
     for r, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if not d.startswith(".")]
         for f in files:
             p = os.path.join(r, f)
             try:
+                if os.path.islink(p):
+                    continue
                 sz = os.path.getsize(p)
-                items.append({"name": f, "path": p, "size": sz, "sizeHuman": format_size(sz)})
+                scanned += 1
+                if len(heap) < limit:
+                    heapq.heappush(heap, (sz, f, p))
+                elif sz > heap[0][0]:
+                    heapq.heapreplace(heap, (sz, f, p))
             except OSError:
                 pass
-    items.sort(key=lambda x: x["size"], reverse=True)
-    return {"entries": items[:limit]}
+            if scanned >= 100_000:
+                dirs[:] = []
+                break
+        if scanned >= 100_000:
+            break
+    top = sorted(heap, key=lambda x: x[0], reverse=True)
+    return {"entries": [{"name": f, "path": p, "size": sz, "sizeHuman": format_size(sz)} for sz, f, p in top]}
 
 
 def _op_find_extstats(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
@@ -344,9 +382,7 @@ def _op_find_archive(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_find_export(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    target = absolute_path(ctx, b.get("path"))
-    assert_creatable(ctx, os.path.dirname(target))
-    Path(target).write_text(json.dumps(b.get("entries") or [], indent=2), "utf-8")
+    target = safe_save_text(ctx, b.get("path"), json.dumps(b.get("entries") or [], indent=2), mode=0o644)
     return {"path": target, "saved": True}
 
 
@@ -356,10 +392,15 @@ def _op_find_exec(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 
 def _op_find_chmod(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
-    mode = int(str(b.get("mode") or "644"), 8)
+    try:
+        mode = int(str(b.get("mode") or "644"), 8)
+    except ValueError as exc:
+        raise FmError("BAD_REQUEST", "Provide a valid octal permissions mode.") from exc
+    if mode < 0 or mode > 0o7777:
+        raise FmError("BAD_REQUEST", "Permissions mode out of range (0000-7777).")
     paths = [absolute_path(ctx, p) for p in (b.get("paths") or [])]
     for p in paths:
-        assert_modifiable(ctx, p)
+        assert_modifiable_target(ctx, p)
         os.chmod(p, mode)
     return {"changed": len(paths), "mode": format(mode, "03o")}
 
@@ -502,18 +543,29 @@ def _compile_sd_regex(b: dict[str, Any]) -> re.Pattern[str]:
         raise FmError("BAD_REGEX", f"Invalid regular expression: {exc}") from exc
 
 
+_SD_MAX_FILE_BYTES = 8 * 1024 * 1024
+
+
 def _collect_sd_targets(ctx: FmContext, b: dict[str, Any]) -> list[str]:
     if isinstance(b.get("paths"), list) and b["paths"]:
-        return [absolute_path(ctx, p) for p in b["paths"] if os.path.isfile(absolute_path(ctx, p))]
+        out_sel = []
+        for raw_p in b["paths"]:
+            ap = absolute_path(ctx, raw_p)
+            if os.path.isfile(ap) and not os.path.islink(ap):
+                out_sel.append(ap)
+        return out_sel
     root = absolute_path(ctx, b.get("root") or b.get("folder") or b.get("path") or ctx.home)
-    if os.path.isfile(root):
+    if os.path.isfile(root) and not os.path.islink(root):
         return [root]
     out = []
     for r, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if not d.startswith(".") and d not in ("node_modules", ".git")]
         for f in files:
             if not f.startswith("."):
-                out.append(os.path.join(r, f))
+                full = os.path.join(r, f)
+                if os.path.islink(full):
+                    continue
+                out.append(full)
                 if len(out) >= 2000:
                     return out
     return out
@@ -530,6 +582,8 @@ def _op_sd_count(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     matched_files = 0
     for p in files:
         try:
+            if os.path.getsize(p) > _SD_MAX_FILE_BYTES:
+                continue
             txt = Path(p).read_text("utf-8")
         except Exception:
             continue
@@ -550,6 +604,8 @@ def _sd_build_preview(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     total_replacements = 0
     for p in files:
         try:
+            if os.path.getsize(p) > _SD_MAX_FILE_BYTES:
+                continue
             before = Path(p).read_text("utf-8")
         except Exception:
             continue
@@ -577,17 +633,13 @@ def _op_sd_copydiff(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
 
 def _op_sd_savediff(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     res = _sd_build_preview(ctx, b)
-    target = absolute_path(ctx, b.get("outPath") or b.get("savePath"))
-    assert_creatable(ctx, os.path.dirname(target))
-    Path(target).write_text(res["diff"], "utf-8")
+    target = safe_save_text(ctx, b.get("outPath") or b.get("savePath"), res["diff"], mode=0o644)
     return {"path": target, "bytes": len(res["diff"].encode("utf-8"))}
 
 
 def _op_sd_savereport(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     res = _sd_build_preview(ctx, b)
-    target = absolute_path(ctx, b.get("outPath") or b.get("savePath"))
-    assert_creatable(ctx, os.path.dirname(target))
-    Path(target).write_text(json.dumps(res, indent=2), "utf-8")
+    target = safe_save_text(ctx, b.get("outPath") or b.get("savePath"), json.dumps(res, indent=2), mode=0o644)
     return {"path": target}
 
 
@@ -598,15 +650,17 @@ def _op_sd_apply(ctx: FmContext, b: dict[str, Any]) -> dict[str, Any]:
     backups: list[dict[str, str]] = []
     changed = 0
     for p in files:
-        assert_modifiable(ctx, p)
+        assert_modifiable_target(ctx, p)
         try:
+            if os.path.getsize(p) > _SD_MAX_FILE_BYTES:
+                continue
             before = Path(p).read_text("utf-8")
         except Exception:
             continue
         after, cnt = rx.subn(rep, before)
         if cnt > 0 and after != before:
             backups.append({"path": p, "before": before})
-            Path(p).write_text(after, "utf-8")
+            atomic_write_bytes(p, after.encode("utf-8"), mode=0o644)
             changed += 1
     ctx.state["last_sd_undo"] = backups
     return {"applied": changed, "canUndo": len(backups) > 0}
@@ -616,7 +670,9 @@ def _op_sd_undo(ctx: FmContext, _b: dict[str, Any]) -> dict[str, Any]:
     backups = ctx.state.pop("last_sd_undo", [])
     restored = 0
     for item in backups:
-        Path(item["path"]).write_text(item["before"], "utf-8")
+        p = item["path"]
+        assert_modifiable_target(ctx, p)
+        atomic_write_bytes(p, item["before"].encode("utf-8"), mode=0o644)
         restored += 1
     return {"undone": restored}
 

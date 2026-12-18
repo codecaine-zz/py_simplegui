@@ -1,8 +1,9 @@
-"""Integration tests for BrowserHostServer (HTTP + SSE + JSON RPC)."""
+"""Integration tests for BrowserHostServer (HTTP + SSE + JSON RPC + security guards)."""
 
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.request
 
 from py_simplegui import create_window
@@ -21,18 +22,23 @@ def test_hosted_server_html_rpc_and_sse() -> None:
             assert resp.status == 200
             assert json.loads(resp.read().decode("utf-8")) == {"ok": True}
 
-        # 2. HTML page with ?demo=1
+        # 2. HTML page with ?demo=1 embeds session token
         with urllib.request.urlopen(f"{server.url}?demo=1", timeout=3) as resp:
             html_body = resp.read().decode("utf-8")
             assert resp.status == 200
             assert "Hosted Integration Test" in html_body
             assert "var IS_HOSTED = true;" in html_body
+            assert server.token in html_body
 
-        # 3. RPC change + click
+        # 3. Authorized RPC change + click
+        auth_headers = {
+            "Content-Type": "application/json",
+            "X-SG-Token": server.token,
+        }
         req1 = urllib.request.Request(
             f"{server.url}__sg_rpc",
             data=json.dumps({"name": "handleControlEventIPC", "args": ["txt_name", "change", "Grace"]}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=auth_headers,
             method="POST",
         )
         with urllib.request.urlopen(req1, timeout=3) as resp:
@@ -41,7 +47,7 @@ def test_hosted_server_html_rpc_and_sse() -> None:
         req2 = urllib.request.Request(
             f"{server.url}__sg_rpc",
             data=json.dumps({"name": "handleControlEventIPC", "args": ["btn_go", "click", "Go"]}).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers=auth_headers,
             method="POST",
         )
         with urllib.request.urlopen(req2, timeout=3) as resp:
@@ -49,11 +55,54 @@ def test_hosted_server_html_rpc_and_sse() -> None:
 
         assert win.get_text("lbl_out") == "Hi Grace"
 
-        # 4. SSE stream headers & initial comment
-        with urllib.request.urlopen(f"{server.url}__sg_events", timeout=3) as resp:
+        # 4. Authorized SSE stream headers & initial comment
+        with urllib.request.urlopen(f"{server.url}__sg_events?token={server.token}", timeout=3) as resp:
             assert resp.status == 200
             assert "text/event-stream" in resp.headers.get("Content-Type", "")
             first_line = resp.readline().decode("utf-8")
             assert ": connected" in first_line
+
+        # 5. Unauthorized / invalid requests rejected
+        bad_token_req = urllib.request.Request(
+            f"{server.url}__sg_rpc",
+            data=json.dumps({"name": "handleControlEventIPC", "args": ["txt_name", "change", "Mallory"]}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-SG-Token": "wrong-token"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bad_token_req, timeout=3)
+            raise AssertionError("Expected 401 for invalid token")
+        except urllib.error.HTTPError as err:
+            assert err.code == 401
+
+        bad_origin_req = urllib.request.Request(
+            f"{server.url}__sg_rpc",
+            data=b"{}",
+            headers={**auth_headers, "Origin": "https://evil.example"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bad_origin_req, timeout=3)
+            raise AssertionError("Expected 403 for cross-origin POST")
+        except urllib.error.HTTPError as err:
+            assert err.code == 403
+
+        bad_ctype_req = urllib.request.Request(
+            f"{server.url}__sg_rpc",
+            data=b"{}",
+            headers={"Content-Type": "text/plain", "X-SG-Token": server.token},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(bad_ctype_req, timeout=3)
+            raise AssertionError("Expected 415 for non-JSON Content-Type")
+        except urllib.error.HTTPError as err:
+            assert err.code == 415
+
+        try:
+            urllib.request.urlopen(f"{server.url}__sg_events?token=wrong", timeout=3)
+            raise AssertionError("Expected 401 for invalid SSE token")
+        except urllib.error.HTTPError as err:
+            assert err.code == 401
     finally:
         server.stop()

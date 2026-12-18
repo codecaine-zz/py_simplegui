@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
             if not vhs_bin:
                 app.warn("Optional 'vhs' binary not installed in PATH. Install charmbracelet/vhs to render GIFs.")
                 return 0
-            proc = subprocess.run([vhs_bin, str(dest)], capture_output=True, text=True)
+            proc = subprocess.run([vhs_bin, str(dest)], capture_output=True, text=True, timeout=120)
             if proc.returncode != 0:
                 app.error(proc.stderr.strip() or f"vhs exited with code {proc.returncode}")
                 return 1

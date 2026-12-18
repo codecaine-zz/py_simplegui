@@ -68,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
                     [tesseract_bin, str(resolved), "stdout", "-l", lang],
                     capture_output=True,
                     text=True,
+                    timeout=60,
                 )
                 if proc.returncode == 0:
                     recognized = proc.stdout.strip()

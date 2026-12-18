@@ -154,7 +154,9 @@ def _parse_literal(s: str) -> Any:
             return s
 
 
-def _eval_stage(val: Any, stage: str) -> Any:
+def _eval_stage(val: Any, stage: str, depth: int = 0) -> Any:
+    if depth > 32:
+        raise ValueError("JSON query recursion depth limit exceeded")
     st = stage.strip()
     if not st or st == ".":
         return val
@@ -202,7 +204,7 @@ def _eval_stage(val: Any, stage: str) -> Any:
     if st.startswith("map(") and st.endswith(")"):
         inner = st[4:-1].strip()
         if isinstance(val, list):
-            return [evaluate_json_query(item, inner) for item in val]
+            return [evaluate_json_query(item, inner, _depth=depth + 1) for item in val]
         return val
     if st.startswith("select(") and st.endswith(")"):
         inner = st[7:-1].strip()
@@ -223,13 +225,17 @@ def _eval_stage(val: Any, stage: str) -> Any:
     return _parse_literal(st)
 
 
-def evaluate_json_query(data: Any, query: str) -> Any:
+def evaluate_json_query(data: Any, query: str, *, _depth: int = 0) -> Any:
+    if _depth > 32:
+        raise ValueError("JSON query recursion depth limit exceeded")
     q = (query or ".").strip()
+    if len(q) > 4096:
+        raise ValueError("JSON query exceeds maximum length")
     if not q or q == ".":
         return data
     cur = data
     for stage in _split_pipes(q):
-        cur = _eval_stage(cur, stage)
+        cur = _eval_stage(cur, stage, depth=_depth + 1)
     return cur
 
 

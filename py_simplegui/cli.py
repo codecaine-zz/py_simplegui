@@ -63,9 +63,13 @@ def _run_cli_apps_subcommand(args: list[str]) -> int:
         return 0
     target = args[0]
     rest = args[1:]
+    if "/" in target or "\\" in target or ".." in target or "\0" in target:
+        print(f"Invalid CLI app name: {target}", file=sys.stderr)
+        return 1
     stem = target[:-3] if target.endswith(".py") else target
+    cli_root = cli_dir.resolve()
     candidates = [cli_dir / f"{stem}.py", cli_dir / f"{stem}_cli.py"]
-    script = next((c for c in candidates if c.is_file()), None)
+    script = next((c for c in candidates if c.is_file() and c.resolve().is_relative_to(cli_root)), None)
     if script is None:
         print(f"CLI app not found: {target} (searched {cli_dir})", file=sys.stderr)
         return 1
@@ -122,6 +126,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if cmd == "demos":
         demos_dir = Path.cwd() / "demos"
+        if not demos_dir.is_dir():
+            demos_dir = Path(__file__).resolve().parent.parent / "demos"
         if getattr(args, "list", False):
             for f in sorted(demos_dir.glob("*.py")):
                 print(f.name)

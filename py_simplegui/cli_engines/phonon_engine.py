@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -189,12 +190,14 @@ def format_vtt_subtitles(cues: list[dict[str, Any]]) -> str:
 
 def get_phonon_status() -> dict[str, Any]:
     ollama_url = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+    parsed = urllib.parse.urlparse(ollama_url)
     ollama_up = False
-    try:
-        with urllib.request.urlopen(f"{ollama_url}/api/tags", timeout=1.0) as resp:
-            ollama_up = resp.status == 200
-    except Exception:
-        ollama_up = False
+    if parsed.scheme.lower() in ("http", "https") and parsed.hostname:
+        try:
+            with urllib.request.urlopen(f"{ollama_url}/api/tags", timeout=1.0) as resp:
+                ollama_up = resp.status == 200
+        except Exception:
+            ollama_up = False
     return {
         "ollamaUrl": ollama_url,
         "ollamaRunning": ollama_up,
@@ -241,5 +244,5 @@ def synthesize_and_export_audio_file(
             "bytes": fallback.stat().st_size,
             "note": "ffmpeg not found; exported native WAV instead",
         }
-    subprocess.run([ffmpeg, "-y", "-i", wav_path, str(dest)], capture_output=True, check=True)
+    subprocess.run([ffmpeg, "-y", "-i", wav_path, str(dest)], capture_output=True, timeout=60, check=True)
     return {"outputPath": str(dest), "format": target_fmt, "bytes": dest.stat().st_size}

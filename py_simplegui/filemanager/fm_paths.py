@@ -130,6 +130,7 @@ _POSIX_TOP = frozenset([
     "/private", "/private/etc", "/private/var", "/private/tmp",
     "/cores", "/opt", "/mnt", "/media", "/srv",
 ])
+_POSIX_TOP_LOWER = frozenset(p.lower() for p in _POSIX_TOP)
 _POSIX_SYSTEM_INSIDE = (
     "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/libexec",
     "/proc", "/sbin", "/sys", "/usr", "/System", "/private/etc",
@@ -173,7 +174,7 @@ def _same_or_inside_mod(child: str, parent: str, mod, ci: bool) -> bool:
         rel = mod.relpath(a, b)
     except ValueError:
         return False
-    return rel != "" and rel != "." and not rel.startswith("..") and not mod.isabs(rel)
+    return rel != "" and rel != "." and rel != ".." and not rel.startswith(".." + mod.sep) and not mod.isabs(rel)
 
 
 def protected_reason(
@@ -216,7 +217,7 @@ def protected_reason(
     else:
         if kind == "modify" and t == "/":
             return "This is the top of the computer's file system and can't be moved, renamed or deleted."
-        if kind == "modify" and t in _POSIX_TOP:
+        if kind == "modify" and ((t.lower() in _POSIX_TOP_LOWER) if ci else (t in _POSIX_TOP)):
             return "This is a system folder that your computer needs to work, so it can't be moved, renamed or deleted."
         allowed = any(_same_or_inside_mod(t, a, mod, ci) for a in _POSIX_SYSTEM_ALLOWED_INSIDE)
         if not allowed and any(_same_or_inside_mod(t, s, mod, ci) for s in _POSIX_SYSTEM_INSIDE):
