@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import runpy
+import subprocess
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -42,16 +43,49 @@ def _build_demo_launcher(demos_dir: Path) -> SimpleWindow:
     return win
 
 
+def _find_cli_apps_dir() -> Path:
+    pkg_root = Path(__file__).resolve().parent.parent / "cli_apps"
+    if pkg_root.is_dir():
+        return pkg_root
+    return Path.cwd() / "cli_apps"
+
+
+def _run_cli_apps_subcommand(args: list[str]) -> int:
+    cli_dir = _find_cli_apps_dir()
+    if not args or args[0] in ("--list", "-l", "list"):
+        scripts = sorted(p for p in cli_dir.glob("*.py") if not p.name.startswith("_")) if cli_dir.is_dir() else []
+        print(f"Available cli_apps ({len(scripts)}):")
+        for p in scripts:
+            print(f"  {p.stem}")
+        return 0
+    if args[0] in ("-h", "--help"):
+        print("Usage: py-simplegui cli [--list | <app_name> [args...]]")
+        return 0
+    target = args[0]
+    rest = args[1:]
+    stem = target[:-3] if target.endswith(".py") else target
+    candidates = [cli_dir / f"{stem}.py", cli_dir / f"{stem}_cli.py"]
+    script = next((c for c in candidates if c.is_file()), None)
+    if script is None:
+        print(f"CLI app not found: {target} (searched {cli_dir})", file=sys.stderr)
+        return 1
+    proc = subprocess.run([sys.executable, str(script), *rest])
+    return int(proc.returncode)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     raw = list(argv) if argv is not None else sys.argv[1:]
     if raw and raw[0] in ("filemanager", "files", "fm"):
         from .filemanager import main as fm_main
         return fm_main(raw[1:])
+    if raw and raw[0] in ("cli", "cli-apps", "cli_apps"):
+        return _run_cli_apps_subcommand(raw[1:])
 
     parser = argparse.ArgumentParser(prog="py-simplegui", description="py_simplegui RAD Studio CLI")
     sub = parser.add_subparsers(dest="command")
 
     sub.add_parser("filemanager", help="Launch or control Codecaine File Manager Studio")
+    sub.add_parser("cli", help="List or run ported cli_apps utilities")
 
     for name in ("designer", "studio"):
         p_des = sub.add_parser(name, help="Launch Visual RAD Form Designer Studio")

@@ -90,6 +90,7 @@ from .themes import (
     semantic_css_vars,
 )
 from . import filemanager
+from . import simplecli
 from .window import SimpleWindow, should_persist_control
 
 
@@ -287,6 +288,7 @@ __all__ = [
     "set_dock_badge",
     "set_secret",
     "should_persist_control",
+    "simplecli",
     "simplegui",
     "temp_dir",
     "trash_item",

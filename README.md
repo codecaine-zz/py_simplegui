@@ -91,3 +91,17 @@ python3 applications/file_manager_studio.py --server --port 18785
 python3 -m py_simplegui filemanager ls ~/Documents --json
 python3 -m py_simplegui filemanager hash myfile.bin --json
 ```
+
+## CLI Apps Suite (81 Utilities)
+
+All 81 command-line utilities from `bun_rad_studio/cli_apps/` are ported to pure Python under `cli_apps/` and powered by `py_simplegui.simplecli` and `py_simplegui.cli_engines`:
+
+```bash
+# List all 81 ported CLI utilities
+python3 -m py_simplegui cli --list
+
+# Run any utility via the package CLI or directly
+python3 -m py_simplegui cli api --url https://api.test/v1 --curl
+python3 cli_apps/json_cli.py --query ".users[0].name"
+python3 cli_apps/tokei_cli.py py_simplegui
+```
