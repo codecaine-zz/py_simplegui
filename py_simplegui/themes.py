@@ -80,6 +80,8 @@ def _init_theme_dicts() -> tuple[dict[str, dict[str, Any]], list[str]]:
 
 
 SIMPLEGUI_THEMES, DEFAULT_FAVORITE_SIMPLEGUI_THEMES = _init_theme_dicts()
+FX_FALLBACK_THEMES: dict[str, str] = dict(_load_assets_payload().get("fx_fallback_themes", {}))
+VLANG_THEME_NAMES: list[str] = sorted(SIMPLEGUI_THEMES.keys())
 
 
 def hex_to_rgb(color: str) -> tuple[int, int, int]:
@@ -387,11 +389,170 @@ def auto_short_theme_name(theme_key: str) -> str:
     return str(t.get("short_name") or t.get("name") or theme_key)
 
 
+get_short_theme_name = auto_short_theme_name
+
+
+def list_short_themes() -> list[str]:
+    """Return sorted unique short display names for all registered themes."""
+    seen: set[str] = set()
+    res: list[str] = []
+    for k, v in SIMPLEGUI_THEMES.items():
+        s = str(v.get("short_name") or v.get("name") or k)
+        if s not in seen:
+            seen.add(s)
+            res.append(s)
+    return sorted(res)
+
+
+def get_theme_names() -> list[str]:
+    """Return sorted list of all canonical registered theme identifiers."""
+    return sorted(SIMPLEGUI_THEMES.keys())
+
+
+def get_themes() -> list[str]:
+    """Alias of `get_theme_names`."""
+    return get_theme_names()
+
+
+def get_fallback_theme_key(name_or_key: str | None) -> str:
+    """Return the lightweight non-FX fallback theme key for an FX theme key or name."""
+    if not name_or_key:
+        return "midnight"
+    resolved = _resolve_theme_key(name_or_key)
+    if resolved in FX_FALLBACK_THEMES:
+        return FX_FALLBACK_THEMES[resolved]
+    raw_norm = str(name_or_key).strip().lower().replace(" ", "_").replace("-", "_")
+    if raw_norm in FX_FALLBACK_THEMES:
+        return FX_FALLBACK_THEMES[raw_norm]
+    return resolved
+
+
+def detect_theme_hardware(hw_input: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Classify host CPU/RAM/GPU capabilities to scale theme FX blur and shader complexity."""
+    inp = dict(hw_input or {})
+    cores = int(inp.get("cores", os.cpu_count() or 8))
+    memory_gb = float(inp.get("memoryGb", inp.get("memory_gb", 16)))
+    dpr = float(inp.get("devicePixelRatio", inp.get("device_pixel_ratio", 2.0)))
+    reduced_motion = bool(inp.get("prefersReducedMotion", inp.get("prefers_reduced_motion", False)))
+    gpu = str(inp.get("gpuRenderer", inp.get("gpu_renderer", ""))).lower()
+    is_sw = any(tok in gpu for tok in ("swiftshader", "llvmpipe", "microsoft basic render", "software"))
+    if is_sw or cores <= 2 or memory_gb <= 4:
+        tier = "low"
+        fx_mode = "off" if is_sw else "reduced"
+        fallback = True
+    elif reduced_motion or cores <= 4 or memory_gb <= 8:
+        tier = "balanced"
+        fx_mode = "reduced"
+        fallback = False
+    elif cores >= 10 and memory_gb >= 16:
+        tier = "ultra"
+        fx_mode = "full"
+        fallback = False
+    else:
+        tier = "high"
+        fx_mode = "full"
+        fallback = False
+    return {
+        "tier": tier,
+        "cores": cores,
+        "memoryGb": memory_gb,
+        "devicePixelRatio": dpr,
+        "prefersReducedMotion": reduced_motion,
+        "recommendedFxMode": fx_mode,
+        "shouldUseFallbackTheme": fallback,
+    }
+
+
+def resolve_theme_for_hardware(
+    theme_name: str,
+    hw: dict[str, Any] | None = None,
+    opts: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve a theme and automatically adapt or downgrade FX settings for hardware capabilities."""
+    requested = get_theme(theme_name)
+    req_key = str(requested.get("key", _resolve_theme_key(theme_name)))
+    fb_key = get_fallback_theme_key(req_key)
+    hardware = detect_theme_hardware(hw)
+    revert = True if not opts else bool(opts.get("revertToFallbackTheme", True))
+    if requested.get("fx") and hardware["shouldUseFallbackTheme"] and revert and fb_key != req_key:
+        fb_theme = get_theme(fb_key)
+        return {
+            "theme": fb_theme,
+            "requestedKey": req_key,
+            "appliedKey": fb_key,
+            "fallbackKey": fb_key,
+            "downgraded": True,
+            "revertedToFallback": True,
+            "fxMode": hardware["recommendedFxMode"],
+            "hardware": hardware,
+        }
+    return {
+        "theme": requested,
+        "requestedKey": req_key,
+        "appliedKey": req_key,
+        "fallbackKey": fb_key,
+        "downgraded": hardware["recommendedFxMode"] != "full",
+        "revertedToFallback": False,
+        "fxMode": hardware["recommendedFxMode"],
+        "hardware": hardware,
+    }
+
+
+def is_bright_color(color: str | None = "") -> bool:
+    """Return True when `color` exceeds the light-surface luminance threshold (> 180)."""
+    if not color or not isinstance(color, str):
+        return False
+    c = color.strip()
+    if not c.startswith("#"):
+        return is_color_bright(c)
+    r, g, b = hex_to_rgb(c)
+    return (r * 0.299 + g * 0.587 + b * 0.114) > 180
+
+
+_BRIGHT_ACCENTS = frozenset({
+    "#0fb36a", "#30d158", "#00ff00", "#00ff41", "#4ade80", "#8bac0f",
+    "#ffb000", "#ff9900", "#ffff00", "#00d2c4", "#ff8800", "#ffd866", "#fabd2f",
+})
+
+
+def is_bright_accent_color(color: str | None = "") -> bool:
+    """Return True when an accent hex color requires dark foreground text for legibility."""
+    if not color:
+        return False
+    if str(color).strip().lower() in _BRIGHT_ACCENTS:
+        return True
+    return is_bright_color(color)
+
+
+def srgb_to_display_p3(hex_color: str, boost: float = 0.14) -> str:
+    """Convert an sRGB hex color to a wide-gamut `color(display-p3 ...)` CSS value."""
+    r8, g8, b8 = hex_to_rgb(hex_color)
+    r, g, b = r8 / 255.0, g8 / 255.0, b8 / 255.0
+    avg = (r + g + b) / 3.0
+    k = max(0.0, min(0.35, float(boost)))
+    rp = max(0.0, min(1.0, r + (r - avg) * k))
+    gp = max(0.0, min(1.0, g + (g - avg) * k))
+    bp = max(0.0, min(1.0, b + (b - avg) * k))
+    fmt = lambda n: str(round(n * 1000) / 1000).rstrip("0").rstrip(".") if "." in str(round(n * 1000) / 1000) else str(round(n * 1000) / 1000)
+    return f"color(display-p3 {fmt(rp)} {fmt(gp)} {fmt(bp)})"
+
+
 # camelCase parity aliases
 getTheme = get_theme
 registerTheme = register_theme
 getThemeKeys = get_theme_keys
 listThemes = list_themes
+listShortThemes = list_short_themes
+getShortThemeName = get_short_theme_name
+autoShortThemeName = auto_short_theme_name
+getThemeNames = get_theme_names
+getThemes = get_themes
+getFallbackThemeKey = get_fallback_theme_key
+detectThemeHardware = detect_theme_hardware
+resolveThemeForHardware = resolve_theme_for_hardware
+isBrightColor = is_bright_color
+isBrightAccentColor = is_bright_accent_color
+srgbToDisplayP3 = srgb_to_display_p3
 getThemeFx = get_theme_fx
 isFxTheme = is_fx_theme
 fxCssVars = fx_css_vars

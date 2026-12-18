@@ -121,6 +121,113 @@ def expand_path(raw_path: str | Path) -> Path:
     return Path(s).expanduser()
 
 
+def resolve_user_path(file_path: str | Path) -> str:
+    """Resolve `~` and environment variables in `file_path` to an absolute path string."""
+    return str(expand_path(file_path).resolve())
+
+
+def _clean_app_id(app_name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(app_name or "simplegui_app")).strip("_") or "simplegui_app"
+
+
+def get_app_config_dir(app_name: str) -> Path:
+    """Return OS-standard per-app configuration directory."""
+    clean_id = _clean_app_id(app_name)
+    override = os.environ.get("SIMPLEGUI_CONFIG_DIR")
+    if override:
+        base = Path(override).expanduser()
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / "simplegui"
+    elif os.name == "nt":
+        base = Path(os.environ.get("APPDATA") or (Path.home() / "AppData" / "Roaming")) / "simplegui"
+    else:
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "simplegui"
+    return base / clean_id
+
+
+def get_app_data_dir(app_name: str) -> Path:
+    """Return OS-standard per-app data directory."""
+    clean_id = _clean_app_id(app_name)
+    override = os.environ.get("SIMPLEGUI_DATA_DIR")
+    if override:
+        base = Path(override).expanduser()
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Application Support" / "simplegui"
+    elif os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("APPDATA") or (Path.home() / "AppData" / "Local")) / "simplegui"
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share")) / "simplegui"
+    return base / clean_id
+
+
+def get_app_cache_dir(app_name: str) -> Path:
+    """Return OS-standard per-app cache directory."""
+    clean_id = _clean_app_id(app_name)
+    override = os.environ.get("SIMPLEGUI_CACHE_DIR")
+    if override:
+        base = Path(override).expanduser()
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Caches" / "simplegui"
+    elif os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local")) / "simplegui" / "Cache"
+    else:
+        base = Path(os.environ.get("XDG_CACHE_HOME") or (Path.home() / ".cache")) / "simplegui"
+    return base / clean_id
+
+
+def get_app_log_dir(app_name: str) -> Path:
+    """Return OS-standard per-app log directory."""
+    clean_id = _clean_app_id(app_name)
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Logs" / "simplegui" / clean_id
+    if os.name == "nt":
+        return get_app_data_dir(clean_id) / "Logs"
+    return get_app_state_dir(clean_id) / "logs"
+
+
+def get_app_runtime_dir(app_name: str) -> Path:
+    """Return OS-standard per-app runtime directory."""
+    clean_id = _clean_app_id(app_name)
+    if sys.platform == "darwin" or os.name == "nt":
+        return Path(tempfile.gettempdir()) / "simplegui" / clean_id
+    xdg = os.environ.get("XDG_RUNTIME_DIR")
+    base = Path(xdg) if xdg else Path(tempfile.gettempdir())
+    return base / "simplegui" / clean_id
+
+
+def get_app_config_file(app_name: str, file_name: str = "config.json") -> Path:
+    """Return full path to a named config file inside `get_app_config_dir(app_name)`."""
+    return get_app_config_dir(app_name) / file_name
+
+
+def get_app_state_file(app_name: str, file_name: str = "state.json") -> Path:
+    """Return full path to a named state file inside `get_app_state_dir(app_name)`."""
+    return get_app_state_dir(app_name) / file_name
+
+
+def write_file_atomic(file_path: str | Path, content: str) -> Path:
+    """Atomically write plain text `content` to `file_path` via temp file + `os.replace`."""
+    target = expand_path(file_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".sg_tmp_", dir=str(target.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(str(content))
+        os.replace(tmp_name, target)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def force_exit(code: int = 0) -> None:
+    """Exit the current process with exit status `code`."""
+    sys.exit(int(code))
+
+
 def get_app_state_dir(app_id: str) -> Path:
     """Return OS-standard per-app state directory (respecting SIMPLEGUI_STATE_DIR override)."""
     clean_id = re.sub(r"[^a-zA-Z0-9_.-]+", "_", str(app_id or "simplegui_app")).strip("_") or "simplegui_app"
@@ -223,6 +330,126 @@ def open_url(url: str) -> bool:
         return bool(webbrowser.open(target))
     except Exception:
         return False
+
+
+def open_external(target: str) -> bool:
+    """Open an external URL (`http/https/mailto`) or local file/directory path with the OS handler."""
+    t = str(target or "").strip()
+    if not t:
+        return False
+    if t.startswith(("http://", "https://", "mailto:")):
+        return open_url(t)
+    return open_path(t)
+
+
+open_external_target = open_external
+
+
+def build_open_path_command(file_path: str | Path, platform_name: str | None = None) -> dict[str, Any]:
+    """Build the OS command specification for opening a file or URL with the system default handler."""
+    plat = platform_name or sys.platform
+    p = str(file_path)
+    if plat == "darwin":
+        return {"command": "open", "args": [p]}
+    if plat in ("win32", "nt"):
+        return {"command": "rundll32.exe", "args": ["url.dll,FileProtocolHandler", p]}
+    return {"command": "xdg-open", "args": [p]}
+
+
+def build_reveal_in_folder_command(file_path: str | Path, is_dir: bool = False, platform_name: str | None = None) -> dict[str, Any]:
+    """Build the OS command specification for revealing a file or folder in the system file manager."""
+    plat = platform_name or sys.platform
+    p = str(file_path)
+    if plat == "darwin":
+        return {"command": "open", "args": ["-R", p]}
+    if plat in ("win32", "nt"):
+        clean = p.replace('"', "")
+        return {"command": "explorer.exe", "args": [f'/select,"{clean}"'], "verbatim": True}
+    target = p if is_dir else str(Path(p).parent)
+    return {"command": "xdg-open", "args": [target]}
+
+
+def build_open_in_terminal_command(dir_path: str | Path, platform_name: str | None = None) -> dict[str, Any]:
+    """Build the OS command specification for opening a terminal window at `dir_path`."""
+    plat = platform_name or sys.platform
+    p = str(dir_path)
+    if plat == "darwin":
+        return {"command": "open", "args": ["-a", "Terminal", p]}
+    if plat in ("win32", "nt"):
+        return {"command": "cmd.exe", "args": ["/c", "start", "cmd.exe", "/K", f"cd /d {p}"]}
+    return {"command": "x-terminal-emulator", "args": ["--working-directory", p]}
+
+
+def build_notify_command(opts: dict[str, Any], platform_name: str | None = None) -> dict[str, Any]:
+    """Build the OS desktop notification command specification for `opts` (`{title, body, subtitle, sound}`)."""
+    plat = platform_name or sys.platform
+    title = str(opts.get("title") or "")
+    body = str(opts.get("body") or opts.get("message") or "")
+    subtitle = str(opts.get("subtitle") or "")
+    if plat == "darwin":
+        script = f"display notification {json.dumps(body)} with title {json.dumps(title)}"
+        if subtitle:
+            script += f" subtitle {json.dumps(subtitle)}"
+        return {"command": "osascript", "args": ["-e", script]}
+    if plat in ("win32", "nt"):
+        return {"command": "powershell.exe", "args": ["-NoProfile", "-Command", f"Write-Output {json.dumps(title + ': ' + body)}"]}
+    return {"command": "notify-send", "args": [title, body]}
+
+
+def move_single_to_xdg_trash(resolved_path: str | Path, trash_root: str | Path | None = None) -> dict[str, str]:
+    """Move a single path into an XDG Trash directory (`files/` + `info/*.trashinfo`) and return `{destPath, infoPath}`."""
+    src = expand_path(resolved_path)
+    data_home = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+    root = Path(trash_root) if trash_root is not None else (data_home / "Trash")
+    files_dir = root / "files"
+    info_dir = root / "info"
+    files_dir.mkdir(parents=True, exist_ok=True)
+    info_dir.mkdir(parents=True, exist_ok=True)
+    candidate = src.name
+    counter = 1
+    while (files_dir / candidate).exists() or (info_dir / f"{candidate}.trashinfo").exists():
+        candidate = f"{src.stem}.{counter}{src.suffix}"
+        counter += 1
+    dest_path = files_dir / candidate
+    info_path = info_dir / f"{candidate}.trashinfo"
+    shutil.move(str(src), str(dest_path))
+    import datetime as _dt
+    del_date = _dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    info_path.write_text(f"[Trash Info]\nPath={src}\nDeletionDate={del_date}\n", encoding="utf-8")
+    return {"destPath": str(dest_path), "infoPath": str(info_path)}
+
+
+def parse_mac_accent_color(raw: str) -> str | None:
+    """Parse macOS `defaults read -g AppleAccentColor` output into a `#rrggbb` hex string."""
+    mac_accents = {
+        "-1": "#8e8e93",
+        "0": "#ff3b30",
+        "1": "#ff9500",
+        "2": "#ffcc00",
+        "3": "#28cd41",
+        "4": "#0a84ff",
+        "5": "#af52de",
+        "6": "#ff2d55",
+    }
+    return mac_accents.get(str(raw or "").strip())
+
+
+def parse_windows_dwm_accent(reg_output: str) -> str | None:
+    """Parse Windows `reg.exe query ... /v AccentColor` `REG_DWORD 0xAABBGGRR` output into `#rrggbb`."""
+    m = re.search(r"AccentColor\s+REG_DWORD\s+0x([0-9a-fA-F]{6,8})", str(reg_output or ""), re.IGNORECASE)
+    if not m:
+        return None
+    hex_val = m.group(1).zfill(8)
+    bb, gg, rr = hex_val[2:4].lower(), hex_val[4:6].lower(), hex_val[6:8].lower()
+    return f"#{rr}{gg}{bb}"
+
+
+def parse_linux_color_scheme(raw: str) -> str:
+    """Parse Linux GNOME/GTK `color-scheme` or theme name output into `'dark'` or `'light'`."""
+    lower = str(raw or "").strip().strip("'\"").lower()
+    if "dark" in lower:
+        return "dark"
+    return "light"
 
 
 def open_path(target_path: str | Path) -> bool:
@@ -961,6 +1188,28 @@ readClipboardImage = read_clipboard_image
 openUrl = open_url
 openPath = open_path
 revealInFolder = reveal_in_folder
+show_item_in_folder = reveal_in_folder
+showItemInFolder = reveal_in_folder
+openExternal = open_external
+openExternalTarget = open_external_target
+writeFileAtomic = write_file_atomic
+forceExit = force_exit
+resolveUserPath = resolve_user_path
+getAppConfigDir = get_app_config_dir
+getAppDataDir = get_app_data_dir
+getAppCacheDir = get_app_cache_dir
+getAppLogDir = get_app_log_dir
+getAppRuntimeDir = get_app_runtime_dir
+getAppConfigFile = get_app_config_file
+getAppStateFile = get_app_state_file
+buildOpenPathCommand = build_open_path_command
+buildRevealInFolderCommand = build_reveal_in_folder_command
+buildOpenInTerminalCommand = build_open_in_terminal_command
+buildNotifyCommand = build_notify_command
+moveSingleToXdgTrash = move_single_to_xdg_trash
+parseMacAccentColor = parse_mac_accent_color
+parseWindowsDwmAccent = parse_windows_dwm_accent
+parseLinuxColorScheme = parse_linux_color_scheme
 openInTerminal = open_in_terminal
 openInEditor = open_in_editor
 moveToTrash = move_to_trash

@@ -12,6 +12,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import socketserver
 from typing import Any, Callable
 
+MAX_HOST_MESSAGE: int = 8 * 1024 * 1024
+
 
 class _FastThreadingHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
@@ -247,3 +249,22 @@ class BrowserHostServer:
             pass
         if self._thread and self._thread.is_alive():
             self._thread.join(timeout=2.0)
+
+
+def create_hosted_hub(max_open: int = 6) -> HostedHub:
+    """Create a `HostedHub` managing up to `max_open` concurrent browser-hosted sessions."""
+    return HostedHub(max_open=max_open)
+
+
+def hosted_page(window_or_html: Any, base_url: str = "") -> str:
+    """Return a hosted HTML document for a `SimpleWindow`, session, or raw HTML payload."""
+    if hasattr(window_or_html, "generate_html"):
+        return str(window_or_html.generate_html(hosted_mode=True))
+    raw = getattr(window_or_html, "html", None)
+    html_str = str(raw if raw is not None else window_or_html)
+    script = f'<script>window.__SG_BASE_URL={json.dumps(str(base_url))};</script>'
+    if "<head>" in html_str:
+        return html_str.replace("<head>", f"<head>{script}", 1)
+    if "<html>" in html_str:
+        return html_str.replace("<html>", f"<html><head>{script}</head>", 1)
+    return f"<!DOCTYPE html><html><head>{script}</head><body>{html_str}</body></html>"

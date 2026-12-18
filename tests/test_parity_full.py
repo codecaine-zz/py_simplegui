@@ -234,3 +234,245 @@ def test_new_system_helpers(tmp_path: Path, monkeypatch) -> None:
         assert any(ev == "created" and p.endswith("hello.txt") for ev, p in events)
     finally:
         w.stop()
+
+
+def test_simpleui_pack_wiring_and_upgrades() -> None:
+    win = create_window("Pack Wiring", 1000, 720, auto_save_state=False)
+
+    wm = win.watermark("CONFIDENTIAL", "Sensitive Report")
+    assert "&quot;watermark&quot;: &quot;CONFIDENTIAL&quot;" in wm.spec["text"]
+    assert "&quot;text&quot;: &quot;Sensitive Report&quot;" in wm.spec["text"]
+
+    anc = win.anchor_links(["#overview", "#metrics"])
+    assert "&quot;links&quot;: [&quot;#overview&quot;, &quot;#metrics&quot;]" in anc.spec["text"]
+
+    hc = win.hover_card("Profile", content="Hover body")
+    assert 'data-sgu="popover"' in hc.spec["text"]
+    assert "&quot;trigger&quot;: &quot;hover&quot;" in hc.spec["text"]
+    assert "&quot;variant&quot;: &quot;text&quot;" in hc.spec["text"]
+
+    # 2/3-arg and 3-arg with ID for spreadsheet_grid / editable_table
+    sg1 = win.spreadsheet_grid(["Name", "Role"], [["Ada", "Lead"]], height=180)
+    assert 'data-sgu="spreadsheetGrid"' in sg1.spec["text"]
+    assert sg1.spec["height"] == 180
+
+    sg2 = win.editable_table("sg_team", ["ColA", "ColB"], [["x", "y"]])
+    assert sg2.control_id == "sg_team"
+    assert 'data-sgu="spreadsheetGrid"' in sg2.spec["text"]
+    win.grid_add_row("sg_team", ["z", "w"])
+    assert win.table_row_count("sg_team") == 2
+    win.grid_delete_row("sg_team", 0)
+    assert win.table_row_count("sg_team") == 1
+
+    # Both (series, opts) and legacy (id, chart_type, height, series, labels) for multi_series_chart
+    msc1 = win.multi_series_chart(
+        [{"name": "API", "data": [10, 20]}],
+        labels=["T1", "T2"],
+        height=160,
+    )
+    assert 'data-sgu="multiSeriesChart"' in msc1.spec["text"]
+    assert "&quot;labels&quot;: [&quot;T1&quot;, &quot;T2&quot;]" in msc1.spec["text"]
+
+    msc2 = win.add_multi_series_chart("msc_legacy", "bar", 200, [{"name": "W", "data": [5, 9]}], ["Q1", "Q2"])
+    assert msc2.control_id == "msc_legacy"
+    assert 'data-sgu="multiSeriesChart"' in msc2.spec["text"]
+    assert "&quot;variant&quot;: &quot;bar&quot;" in msc2.spec["text"]
+
+    html = win.generate_html(hosted_mode=True)
+    assert 'data-sgu="spreadsheetGrid"' in html
+    assert 'data-sgu="multiSeriesChart"' in html
+
+
+def test_20_remaining_visual_components() -> None:
+    win = create_window("Visual Components", 1100, 800, auto_save_state=False)
+    clicked: list[object] = []
+
+    tile = win.add_app_launcher_tile("Launch <script>x</script>", "🚀", "Fast start", lambda w, v: clicked.append(v))
+    tile.trigger_click("Launch")
+    assert clicked == ["Launch"]
+
+    sw1 = win.add_color_swatch(["#0284c7", "#10b981"], "#10b981")
+    sw2 = win.color_swatch("sw_id", ["#ef4444", "#f59e0b"], "#ef4444")
+    assert win.get_value(sw2.control_id) == "#ef4444"
+    assert "sg-swatch-btn" in sw1.spec["text"]
+
+    win.add_data_table("dt_tbl", ["A", "B"], [["1", "2"]])
+    win.add_diff_editor("old line", "new line")
+    win.add_display_container("Hero Title", "Sub")
+
+    win.add_fields_row([
+        {"label": "Host", "id": "fld_host", "placeholder": "127.0.0.1", "value": "localhost"},
+        {"label": "Port", "id": "fld_port", "value": "8080"},
+    ])
+    assert win.get_value("fld_host") == "localhost"
+    assert win.find_control("fld_port") is not None
+    win.trigger_change("fld_host", "example.com")
+    assert win.get_value("fld_host") == "example.com"
+
+    win.add_grid(3, 10)
+    win.add_group_box("Group <script>xss</script>", height=120)
+    win.add_key_value_card("kv1", "Metadata", ["Env", "Region"], ["prod", "us-east"])
+    win.add_rating_breakdown("rb1", 4.8, 240, [80, 12, 5, 2, 1])
+    win.add_resource_monitor("rm1", cpu=42, ram=61, disk=73)
+    win.add_scroll_view(height=160)
+    win.add_segment_distribution_bar("sdb1", [{"label": "Py", "value": 70}, {"label": "JS", "value": 30}])
+    win.add_segmented_progress("sdb2", [{"label": "Done", "value": 100}])
+    win.add_spinner(24, "Working...")
+    win.add_status_dock()
+    tbi = win.add_toolbar_item("Run", "▶", lambda w, v: clicked.append(v))
+    tbi.trigger_click("Run")
+    assert "Run" in clicked
+    win.add_tooltip_box("Hover", "Helpful tip")
+    win.add_tree_node("src/", ["main.py", "utils.py"])
+
+    html = win.generate_html(hosted_mode=True)
+    assert "<script>x</script>" not in html
+    assert "<script>xss</script>" not in html
+    assert "window.sgEmit('fld_host','change',this.value)" in html
+    assert "4.8" in html and "240 reviews" in html
+    assert "sg-dlg-spinner" in html
+
+
+def test_dialogs_and_window_getters_presets() -> None:
+    import threading
+
+    win = create_window("Dialogs & Getters", 900, 640, auto_save_state=False)
+
+    # Headless dialog shortcuts
+    assert win.dialogs.success("Saved", "All changes stored").is_confirmed is True
+    assert win.dialogs.warning("Careful", "Check config").is_confirmed is True
+    assert win.dialogs.question("Proceed?") is True
+    assert win.dialogs.confirm_delete("old backup") is True
+    assert win.confirm_delete("temp file") is True
+    assert len(win.dialogs.queue([{"title": "Step 1"}, {"title": "Step 2"}])) == 2
+    assert win.dialogs.is_visible() is False
+    assert win.dialogs.file_dialog("open_file") is None
+
+    # Live running dialog visibility tracking, update, close, close_all, bind_ipc, safe_bind
+    js_calls: list[str] = []
+    win.is_window_running = True
+    win.eval_js = lambda code: js_calls.append(code)  # type: ignore[method-assign]
+    assert win.dialogs.safe_bind("customFn", lambda *a: None) is True
+    win.dialogs.bind_ipc()
+
+    t = threading.Thread(target=lambda: win.dialogs.fire({"title": "Working"}), daemon=True)
+    t.start()
+    for _ in range(30):
+        if win.dialogs.is_visible():
+            break
+        time.sleep(0.01)
+    assert win.dialogs.is_visible() is True
+    win.dialogs.update({"title": "Updated Title"})
+    assert any("SimpleDialogClient.update" in c for c in js_calls)
+    win.dialogs.close_all()
+    t.join(timeout=1.0)
+    assert win.dialogs.is_visible() is False
+    win.dialogs.show_loading("Busy")
+    assert win.dialogs.is_visible() is True
+    win.dialogs.close()
+    assert win.dialogs.is_visible() is False
+    win.is_window_running = False
+
+    # Window control/batch/list/state/event/getter/preset parity
+    win.row_start()
+    inp = win.add_input("txt_a", "hello")
+    win.onclick(lambda w, v: None)
+    chk = win.add_checkbox("Enable", True).id("chk_b")
+    win.onchange(lambda w, v: None)
+    win.row_end()
+
+    with win.card_with_title("c1", "Card Title"):
+        win.add_list_box(["One", "Two", "Three"], "One").id("lst_1")
+    win.set_list_multi_select("lst_1", True)
+    win.set_list_selected_indexes("lst_1", [0, 2])
+    assert win.get_list_selected_indexes("lst_1") == [0, 2]
+    assert win.get_list_selected_texts("lst_1") == ["One", "Three"]
+    removed = win.remove_selected_list_items("lst_1")
+    assert removed == ["One", "Three"]
+    assert win.get_list_items("lst_1") == ["Two"]
+
+    assert win.require_control("txt_a") == "txt_a"
+    assert win.control("txt_a").control_id == "txt_a"
+    assert win.ref("txt_a").control_id == "txt_a"
+    assert win.get_ref("missing") is None
+    assert win.get_control_kind("txt_a") == "text_input"
+    assert win.get_control_spec("txt_a") is not None
+    assert win.get_many_texts(["txt_a"]) == {"txt_a": "hello"}
+    assert win.get_many_checked(["chk_b"]) == {"chk_b": True}
+    win.batch_disable_controls(["txt_a"])
+    assert win.get_many_enabled(["txt_a"]) == {"txt_a": False}
+    win.batch_hide_controls(["txt_a"])
+    assert win.get_many_visibility(["txt_a"]) == {"txt_a": False}
+    win.batch_enable_controls(["txt_a"]).batch_show_controls(["txt_a"])
+    win.reset_many(["txt_a", "chk_b"])
+    assert win.get_text("txt_a") == ""
+    assert win.get_bool("chk_b") is False
+
+    win.set_state_f64("pi", 3.14)
+    assert win.get_state_f64("pi") == 3.14
+    assert win.get_state_f64_or("missing_f64", 2.5) == 2.5
+
+    win.set_size_preset("hd").set_position_preset("center").set_aspect_ratio(16 / 9)
+    assert win.get_width() == 1280 and win.get_height() == 720
+    assert win.has_aspect_ratio() is True
+    win.reset_aspect_ratio()
+    assert win.has_aspect_ratio() is False
+    win.make_frameless()
+    assert win.is_titlebar_visible() is False
+    win.set_level_type("floating")
+    assert win.get_window_level() == "floating" and win.get_always_on_top() is True
+    win.set_cursor("pointer")
+    assert win.get_cursor() == "pointer"
+    win.reset_cursor()
+    assert win.get_cursor() == "default"
+    assert win.get_available_width() > 0
+
+
+def test_top_level_exports_and_helpers(tmp_path: Path) -> None:
+    import py_simplegui as sg
+
+    assert len(sg.UI_DEFAULT_SIZES) == 49
+    assert len(sg.PACK_AI_DEV_SIZES) == 7
+    assert len(sg.PACK_GRID_VIZ_SIZES) == 7
+    assert "SimpleUI" in sg.UI_CLIENT_HTML
+    assert "SimpleDialogClient" in sg.DIALOG_CLIENT_HTML
+    assert sg.psq("it's") == "it''s"
+    assert sg.MAX_HOST_MESSAGE == 8 * 1024 * 1024
+    assert len(sg.VLANG_THEME_NAMES) >= 400
+    assert len(sg.get_themes()) >= 400
+    assert len(sg.list_short_themes()) > 0
+    assert sg.get_short_theme_name("apple_dark")
+    assert sg.get_fallback_theme_key("cyberpunk")
+    assert sg.is_bright_color("#ffffff") is True
+    assert sg.is_bright_accent_color("#00ff41") is True
+    assert sg.srgb_to_display_p3("#0a84ff").startswith("color(display-p3 ")
+
+    hw = sg.detect_theme_hardware({"cores": 2, "memoryGb": 2, "gpuRenderer": "SwiftShader"})
+    assert hw["shouldUseFallbackTheme"] is True
+    resolved = sg.resolve_theme_for_hardware("apple_dark", hw)
+    assert "hardware" in resolved
+
+    out_file = sg.write_file_atomic(tmp_path / "atomic.txt", "hello")
+    assert out_file.read_text(encoding="utf-8") == "hello"
+    assert sg.resolve_user_path(out_file) == str(out_file.resolve())
+    assert sg.get_app_config_file("demo_app").name == "config.json"
+    assert sg.get_app_state_file("demo_app").name == "state.json"
+    assert sg.build_open_path_command("/tmp/a.txt", "darwin") == {"command": "open", "args": ["/tmp/a.txt"]}
+    assert sg.build_reveal_in_folder_command("/tmp/a.txt", False, "darwin") == {"command": "open", "args": ["-R", "/tmp/a.txt"]}
+    assert sg.build_open_in_terminal_command("/tmp", "darwin") == {"command": "open", "args": ["-a", "Terminal", "/tmp"]}
+    assert sg.build_notify_command({"title": "Hi", "body": "Done"}, "linux")["command"] == "notify-send"
+
+    src_trash = tmp_path / "junk.txt"
+    src_trash.write_text("bye", encoding="utf-8")
+    trash_res = sg.move_single_to_xdg_trash(src_trash, tmp_path / "xdg_trash")
+    assert Path(trash_res["destPath"]).exists()
+    assert Path(trash_res["infoPath"]).exists()
+
+    assert sg.parse_mac_accent_color("4") == "#0a84ff"
+    assert sg.parse_windows_dwm_accent("AccentColor    REG_DWORD    0xffd77800") == "#0078d7"
+    assert sg.parse_linux_color_scheme("'prefer-dark'") == "dark"
+
+    hub = sg.create_hosted_hub(max_open=2)
+    win = sg.create_window("Hosted Export", 600, 400, auto_save_state=False)
+    assert "Hosted Export" in sg.hosted_page(win)
+    hub.close_all()

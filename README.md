@@ -11,6 +11,16 @@
 - **Reactive State & Atomic Persistence**: `win.set_state`, `win.on_state_change`, two-way `win.bind_state`, and crash-safe `form_state.json` persistence that automatically excludes passwords and output logs.
 - **Visual RAD Form Designer Studio**: Point-and-click form designer with live theme preview, property inspector, starter templates, and instant runnable Python code generation.
 
+## 📸 Screenshots Gallery
+
+| Studio / Demo | Preview |
+| :--- | :--- |
+| **Visual RAD Form Designer Studio** (`python3 -m py_simplegui designer`) | ![Visual RAD Form Designer Studio](screenshots/rad_designer.png) |
+| **Enterprise & Pack Components Showcase** (`python3 demos/06_enterprise_parity_showcase.py`) | ![Enterprise & Pack Components Showcase](screenshots/enterprise_parity_showcase.png) |
+| **All Controls & Layout Containers Showcase** (`python3 demos/02_all_controls_showcase.py`) | ![All Controls & Layout Containers Showcase](screenshots/controls_showcase.png) |
+| **Analytics Charts, Gauges & AI Chat Studio** (`python3 demos/04_analytics_and_ai_studio.py`) | ![Analytics Charts, Gauges & AI Chat Studio](screenshots/analytics_ai_studio.png) |
+| **Codecaine File Manager Studio** (`python3 applications/file_manager_studio.py`) | ![Codecaine File Manager Studio](screenshots/file_manager_studio.png) |
+
 ## 📦 Installation
 
 Requires Python 3.10+ and `pywebview>=5.0` (or run any app in browser mode with `SIMPLEGUI_BACKEND=browser`):

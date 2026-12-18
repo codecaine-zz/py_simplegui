@@ -6,6 +6,18 @@ Whether you are building your very first desktop window in Python or migrating a
 
 ---
 
+## 📸 Screenshots Gallery
+
+| Studio / Demo | Preview |
+| :--- | :--- |
+| **Visual RAD Form Designer Studio** (`python3 -m py_simplegui designer`) | ![Visual RAD Form Designer Studio](../screenshots/rad_designer.png) |
+| **Enterprise & Pack Components Showcase** (`python3 demos/06_enterprise_parity_showcase.py`) | ![Enterprise & Pack Components Showcase](../screenshots/enterprise_parity_showcase.png) |
+| **All Controls & Layout Containers Showcase** (`python3 demos/02_all_controls_showcase.py`) | ![All Controls & Layout Containers Showcase](../screenshots/controls_showcase.png) |
+| **Analytics Charts, Gauges & AI Chat Studio** (`python3 demos/04_analytics_and_ai_studio.py`) | ![Analytics Charts, Gauges & AI Chat Studio](../screenshots/analytics_ai_studio.png) |
+| **Codecaine File Manager Studio** (`python3 applications/file_manager_studio.py`) | ![Codecaine File Manager Studio](../screenshots/file_manager_studio.png) |
+
+---
+
 ## 🧭 Choose Your Starting Point
 
 | If you are... | Start with | What you'll learn |
@@ -30,9 +42,13 @@ Try the runnable examples right from your repository root:
 - [`demos/03_ergonomics_and_state_demo.py`](../demos/03_ergonomics_and_state_demo.py) — Reactive state store, two-way `bind_state`, and form persistence.
 - [`demos/04_analytics_and_ai_studio.py`](../demos/04_analytics_and_ai_studio.py) — Charts, gauges, score cards, Kanban board, and AI chat thread.
 - [`demos/05_rad_visual_designer.py`](../demos/05_rad_visual_designer.py) — Launches the built-in Visual RAD Form Designer Studio.
+- [`demos/06_enterprise_parity_showcase.py`](../demos/06_enterprise_parity_showcase.py) — Enterprise & pack parity showcase (49 SimpleUI widgets, telemetry bars, interactive spreadsheet grid, node graph & status dock).
 - [`applications/file_manager_studio.py`](../applications/file_manager_studio.py) — Complete Python port of Codecaine File Manager (desktop, `--browser`, or `--server` mode).
 
 ```bash
+# Run the Enterprise & Pack Parity Showcase
+python3 demos/06_enterprise_parity_showcase.py
+
 # Launch the Visual RAD Form Designer
 python3 -m py_simplegui designer
 

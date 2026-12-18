@@ -414,3 +414,8 @@ def add_health_pill(
     _tick(win)
     win.add_timer(interval_ms, _tick, id=f"{control_id}_timer")
     return ref
+
+
+attach_undo_redo = enable_undo_redo
+attach_shortcut_help_modal = add_shortcut_help_modal
+attach_health_pill = add_health_pill

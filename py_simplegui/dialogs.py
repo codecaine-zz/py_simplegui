@@ -746,15 +746,83 @@ dialog.sg-dialog[popover] {
     }
   }
 
+  function closeAllDialogs() {
+    closeDialog();
+    document.querySelectorAll(".sg-toast-stack").forEach(function(st) {
+      st.innerHTML = "";
+    });
+  }
+
+  function updateDialog(opts) {
+    opts = opts || {};
+    var dlg = document.getElementById("sg-native-dialog");
+    if (!dlg || !dlg.hasAttribute("open")) return;
+    if (opts.title !== undefined) {
+      var t = dlg.querySelector("#sg-dlg-title");
+      if (t) t.textContent = String(opts.title);
+    }
+    if (opts.text !== undefined || opts.html !== undefined) {
+      var b = dlg.querySelector(".sg-dlg-body");
+      if (b) {
+        if (opts.html !== undefined) {
+          b.innerHTML = String(opts.html);
+        } else {
+          var p = b.querySelector(".sg-dlg-text");
+          if (p) p.textContent = String(opts.text);
+          else {
+            p = document.createElement("p");
+            p.className = "sg-dlg-text";
+            p.textContent = String(opts.text);
+            b.prepend(p);
+          }
+        }
+      }
+    }
+    if (opts.confirmButtonText !== undefined) {
+      var cb = dlg.querySelector(".sg-dlg-btn--confirm");
+      if (cb) cb.textContent = String(opts.confirmButtonText);
+    }
+  }
+
   window.SimpleDialogClient = {
     open: openDialog,
     toast: showToast,
     close: closeDialog,
+    closeAll: closeAllDialogs,
+    update: updateDialog,
     openFilePicker: openFilePickerFallback
   };
 })();
 </script>
 """
+
+
+def psq(s: str) -> str:
+    """Escape single quotes (including curly variants) for PowerShell single-quoted strings."""
+    return re.sub(r"['\u2018\u2019\u201a\u201b]", "''", str(s))
+
+
+def run_native_file_dialog(mode: str = "open_file", opts: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Run the platform's native OS file/folder picker synchronously without requiring a `SimpleWindow`."""
+    from .system import pick_file, pick_files, pick_folder, save_file_dialog
+
+    cfg = dict(opts or {})
+    m = str(mode or "open_file").strip().lower()
+    title = str(cfg.get("title") or ("Select Folder" if m in ("folder", "open_folder") else "Save File" if m in ("save", "save_file") else "Open File"))
+    try:
+        if m in ("folder", "open_folder"):
+            res = pick_folder(title=title)
+            return {"status": "ok", "paths": [res]} if res else {"status": "cancel"}
+        if m in ("save", "save_file"):
+            res = save_file_dialog(title=title, default_name=str(cfg.get("defaultName") or "untitled.txt"))
+            return {"status": "ok", "paths": [res]} if res else {"status": "cancel"}
+        if m == "open_files" or (m == "open" and cfg.get("multiple")):
+            res_list = pick_files(title=title)
+            return {"status": "ok", "paths": res_list} if res_list else {"status": "cancel"}
+        res = pick_file(title=title)
+        return {"status": "ok", "paths": [res]} if res else {"status": "cancel"}
+    except Exception:
+        return {"status": "unavailable"}
 
 
 class SimpleDialogs:
@@ -765,6 +833,7 @@ class SimpleDialogs:
         self._defaults: dict[str, Any] = dict(defaults or {})
         self._pending: dict[str, tuple[threading.Event, list[DialogResult], Callable[[DialogResult], Any] | None]] = {}
         self._lock = threading.Lock()
+        self._is_visible: bool = False
 
     def __getattr__(self, name: str) -> Any:
         snake = camel_to_snake(name)
@@ -781,6 +850,8 @@ class SimpleDialogs:
         res = DialogResult.from_payload(raw_payload)
         with self._lock:
             entry = self._pending.pop(str(req_id), None)
+            if not self._pending:
+                self._is_visible = False
         if not entry:
             return
         ev, box, cb = entry
@@ -793,12 +864,17 @@ class SimpleDialogs:
         with self._lock:
             items = list(self._pending.items())
             self._pending.clear()
+            self._is_visible = False
+        if getattr(self._window, "is_window_running", False):
+            self._window.eval_js("window.SimpleDialogClient && window.SimpleDialogClient.closeAll && window.SimpleDialogClient.closeAll()")
         for _, (ev, box, cb) in items:
             res = DialogResult(is_dismissed=True, dismiss="window_closed")
             box.append(res)
             ev.set()
             if cb is not None:
                 invoke_callback(cb, self._window, res)
+
+    close_all = cancel_all_pending
 
     def _can_block_wait(self) -> bool:
         if not getattr(self._window, "is_window_running", False):
@@ -843,23 +919,42 @@ class SimpleDialogs:
         box: list[DialogResult] = []
         with self._lock:
             self._pending[req_id] = (ev, box, callback)
+            if not opts.get("toast"):
+                self._is_visible = True
 
         self._window.eval_js(
             f"window.SimpleDialogClient && window.SimpleDialogClient.open({json.dumps(req_id)}, {json.dumps(opts)})"
         )
 
         if callback is not None or not self._can_block_wait():
+            if opts.get("toast"):
+                with self._lock:
+                    self._pending.pop(req_id, None)
+                    if not self._pending:
+                        self._is_visible = False
             return DialogResult(is_confirmed=True, value=opts.get("inputValue", True))
 
         if ev.wait(timeout=300.0) and box:
+            with self._lock:
+                if not self._pending:
+                    self._is_visible = False
             return box[0]
+        with self._lock:
+            self._pending.pop(req_id, None)
+            if not self._pending:
+                self._is_visible = False
         return DialogResult(is_dismissed=True, dismiss="timeout")
+
+    def success(self, title: str, message: str = "", callback: Callable[..., Any] | None = None) -> DialogResult:
+        return self.fire({"title": title, "text": message, "icon": "success"}, callback=callback)
 
     def info(self, title: str, message: str = "", callback: Callable[..., Any] | None = None) -> DialogResult:
         return self.fire({"title": title, "text": message, "icon": "info"}, callback=callback)
 
     def warn(self, title: str, message: str = "", callback: Callable[..., Any] | None = None) -> DialogResult:
         return self.fire({"title": title, "text": message, "icon": "warning"}, callback=callback)
+
+    warning = warn
 
     def error(self, title: str, message: str = "", callback: Callable[..., Any] | None = None) -> DialogResult:
         return self.fire({"title": title, "text": message, "icon": "error"}, callback=callback)
@@ -888,6 +983,26 @@ class SimpleDialogs:
         return bool(res.is_confirmed)
 
     confirm = ask
+    question = ask
+
+    def confirm_delete(
+        self,
+        what: str = "this item",
+        opts: dict[str, Any] | None = None,
+        callback: Callable[[bool], Any] | None = None,
+    ) -> bool:
+        wrapped_cb = (lambda _w, r: invoke_callback(callback, self._window, bool(r.is_confirmed))) if callback else None
+        payload = {
+            "icon": "warning",
+            "title": "Are you sure?",
+            "text": f"You are about to delete {what}. This cannot be undone.",
+            "showCancelButton": True,
+            "confirmButtonText": "Yes, delete it",
+            "confirmButtonColor": "#dc3741",
+            **(opts or {}),
+        }
+        res = self.fire(payload, callback=wrapped_cb)
+        return bool(res.is_confirmed)
 
     def prompt(
         self,
@@ -954,6 +1069,8 @@ class SimpleDialogs:
             invoke_callback(callback, self._window, results)
         return results
 
+    queue = queue_dialogs
+
     def toast(
         self,
         title_or_opts: str | dict[str, Any],
@@ -973,13 +1090,65 @@ class SimpleDialogs:
 
     def show_loading(self, title: str = "Loading...", text: str = "") -> None:
         if getattr(self._window, "is_window_running", False):
+            with self._lock:
+                self._is_visible = True
             self._window.eval_js(
                 f"window.SimpleDialogClient && window.SimpleDialogClient.open('loading', {json.dumps({'title': title, 'text': text, 'loading': True, 'showConfirmButton': False, 'allowEscapeKey': False})})"
             )
 
     def close_dialog(self) -> None:
+        with self._lock:
+            self._is_visible = False
         if getattr(self._window, "is_window_running", False):
             self._window.eval_js("window.SimpleDialogClient && window.SimpleDialogClient.close()")
+
+    close = close_dialog
+
+    def is_visible(self) -> bool:
+        with self._lock:
+            return bool(self._is_visible or len(self._pending) > 0)
+
+    def update(self, opts: dict[str, Any]) -> SimpleDialogs:
+        if getattr(self._window, "is_window_running", False):
+            self._window.eval_js(
+                f"window.SimpleDialogClient && window.SimpleDialogClient.update && window.SimpleDialogClient.update({json.dumps(opts)})"
+            )
+        return self
+
+    def safe_bind(self, name: str, fn: Callable[..., Any], target: Any = None) -> bool:
+        tgt = target if target is not None else getattr(self._window, "_webview_window", None)
+        try:
+            if tgt is not None and hasattr(tgt, "bind"):
+                tgt.bind(name, fn)
+                return True
+            if hasattr(self._window, "_event_handlers"):
+                self._window._event_handlers[f"ipc_{name}"] = fn
+                return True
+        except Exception:
+            return False
+        return False
+
+    def bind_ipc(self, target: Any = None) -> SimpleDialogs:
+        self.safe_bind("handleDialogResultIPC", lambda req_id, payload=None: self.resolve_ipc(str(req_id), payload), target=target)
+        return self
+
+    def file_dialog(
+        self,
+        mode: str = "open_file",
+        opts: dict[str, Any] | None = None,
+        callback: Callable[[Any], Any] | None = None,
+    ) -> Any:
+        m = str(mode or "open_file").strip().lower()
+        cfg = dict(opts or {})
+        if m == "open":
+            norm = "open_files" if cfg.get("multiple") else "open_file"
+        elif m == "save":
+            norm = "save_file"
+        elif m == "folder":
+            norm = "open_folder"
+        else:
+            norm = m
+        return self._run_file_dialog(norm, cfg, callback)
 
     def _run_file_dialog(
         self,
@@ -1034,6 +1203,7 @@ class SimpleDialogs:
         )
         with self._lock:
             self._pending[req_id] = (ev, box, wrapped_cb)
+            self._is_visible = True
 
         self._window.eval_js(
             f"window.SimpleDialogClient && window.SimpleDialogClient.openFilePicker({json.dumps(req_id)}, {json.dumps({'mode': mode, 'title': cfg.get('title', ''), 'directory': directory, 'defaultName': cfg.get('defaultName', '')})})"
@@ -1041,9 +1211,16 @@ class SimpleDialogs:
         if callback is not None or not self._can_block_wait():
             return [] if mode == "open_files" else None
         if ev.wait(timeout=300.0) and box:
+            with self._lock:
+                if not self._pending:
+                    self._is_visible = False
             r = box[0]
             if r.is_confirmed:
                 return r.value
+        with self._lock:
+            self._pending.pop(req_id, None)
+            if not self._pending:
+                self._is_visible = False
         return [] if mode == "open_files" else None
 
     def open_file(self, opts: dict[str, Any] | None = None, callback: Callable[[str | None], Any] | None = None) -> str | None:

@@ -170,6 +170,11 @@ class _SimpleWindowParityMixin:
 
     add_popover = popover
 
+    def hover_card(self, label: str = "Details", opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
+        return self.ui("popover", {"label": label, "trigger": "hover", "variant": "text", **(opts or {})}, **kwargs)
+
+    add_hover_card = hover_card
+
     def popconfirm(self, label: str = "Delete", title: str = "Are you sure?", opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
         return self.ui("popconfirm", {"label": label, "title": title, **(opts or {})}, **kwargs)
 
@@ -231,7 +236,7 @@ class _SimpleWindowParityMixin:
     add_countdown = countdown
 
     def watermark(self, mark: str = "CONFIDENTIAL", content: str = "", opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        return self.ui("watermark", {"mark": mark, "content": content, **(opts or {})}, **kwargs)
+        return self.ui("watermark", {"watermark": mark, "text": content, **(opts or {})}, **kwargs)
 
     add_watermark = watermark
 
@@ -265,10 +270,12 @@ class _SimpleWindowParityMixin:
 
     add_virtual_list = virtual_list
 
-    def anchor(self, items: list[Any] | None = None, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        return self.ui("anchor", {"items": list(items or []), **(opts or {})}, **kwargs)
+    def anchor(self, links: list[Any] | None = None, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
+        raw_links = links if links is not None else kwargs.pop("items", None)
+        return self.ui("anchor", {"links": list(raw_links or []), **(opts or {})}, **kwargs)
 
     add_anchor = anchor
+    anchor_links = anchor
 
     def scroll_progress(self, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
         return self.ui("scrollProgress", opts, **kwargs)
@@ -320,6 +327,76 @@ class _SimpleWindowParityMixin:
         return self.ui("micRecorder", opts, **kwargs)
 
     add_mic_recorder = mic_recorder
+
+    def spreadsheet_grid(
+        self,
+        columns_or_id: str | list[Any],
+        rows_or_columns: list[Any] | None = None,
+        opts_or_rows: Any = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        explicit_id: str | None = None
+        if isinstance(columns_or_id, str):
+            explicit_id = columns_or_id
+            cols = list(rows_or_columns or [])
+            rows = list(opts_or_rows or []) if isinstance(opts_or_rows, list) else []
+            merged_opts = {**(opts or {}), **kwargs}
+        else:
+            cols = list(columns_or_id or [])
+            rows = list(rows_or_columns or [])
+            extra = opts_or_rows if isinstance(opts_or_rows, dict) else {}
+            merged_opts = {**extra, **(opts or {}), **kwargs}
+        if explicit_id and "id" not in merged_opts:
+            merged_opts["id"] = explicit_id
+        ref = self.ui("spreadsheetGrid", {"columns": cols, "rows": rows, **merged_opts})
+        ref.spec["columns"] = cols
+        ref.spec["headers"] = [
+            c if isinstance(c, str) else str(c.get("label", c.get("key", "")))
+            for c in cols
+        ]
+        ref.spec["rows"] = rows
+        return ref
+
+    add_spreadsheet_grid = spreadsheet_grid
+    editable_table = spreadsheet_grid
+
+    def multi_series_chart(
+        self,
+        series_or_id: str | list[dict[str, Any]],
+        opts_or_chart_type: Any = None,
+        height: int | None = None,
+        series: list[dict[str, Any]] | None = None,
+        labels: list[str] | None = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        cfg: dict[str, Any] = {}
+        if isinstance(series_or_id, str):
+            cfg["id"] = series_or_id
+            if isinstance(opts_or_chart_type, str):
+                cfg["variant"] = opts_or_chart_type
+            elif isinstance(opts_or_chart_type, dict):
+                cfg.update(opts_or_chart_type)
+            if height is not None:
+                cfg["height"] = height
+            cfg["series"] = list(series or [])
+            if labels is not None:
+                cfg["labels"] = list(labels)
+        else:
+            cfg["series"] = list(series_or_id or [])
+            if isinstance(opts_or_chart_type, dict):
+                cfg.update(opts_or_chart_type)
+            elif isinstance(opts_or_chart_type, str):
+                cfg["variant"] = opts_or_chart_type
+            if height is not None:
+                cfg["height"] = height
+            if labels is not None:
+                cfg["labels"] = list(labels)
+        merged = {**cfg, **(opts or {}), **kwargs}
+        return self.ui("multiSeriesChart", merged)
+
+    add_multi_series_chart = multi_series_chart
 
     # --- Widget Runtime Control Helpers ---
     def open_drawer(self, control_id: str) -> Any:
@@ -448,7 +525,8 @@ class _SimpleWindowParityMixin:
     # 28 Mid-Tier Controls (Safe HTML + window.sgEmit wiring)
     # ------------------------------------------------------------------
     def _mid_html(self, control_type: str, markup: str, control_id: str | None = None, **extra: Any) -> SimpleControlRef:
-        spec: dict[str, Any] = {"control_type": "html_view", "text": markup, "_mid_type": control_type, **extra}
+        extra.pop("text", None)
+        spec: dict[str, Any] = {**extra, "control_type": "html_view", "text": markup, "_mid_type": control_type}
         if control_id:
             spec["id"] = str(control_id)
         return self._register_control(spec)  # type: ignore[attr-defined]
@@ -1448,6 +1526,7 @@ class _SimpleWindowParityMixin:
 
     def set_aspect_ratio(self, ratio: float) -> Any:
         self._aspect_ratio = float(ratio)
+        self._has_aspect_ratio = float(ratio) > 0
         return self
 
     def set_opacity(self, opacity: float) -> Any:
@@ -1478,6 +1557,7 @@ class _SimpleWindowParityMixin:
         return self
 
     def set_window_level(self, level: str = "normal") -> Any:
+        self._window_level = str(level)
         is_top = str(level).strip().lower() in ("floating", "top", "always_on_top", "modal")
         return self.set_always_on_top(is_top)  # type: ignore[attr-defined]
 
@@ -1508,6 +1588,7 @@ class _SimpleWindowParityMixin:
         return self
 
     def set_titlebar_visible(self, flag: bool = True) -> Any:
+        self._titlebar_visible = bool(flag)
         self._frameless = not bool(flag)
         return self
 
@@ -2009,10 +2090,8 @@ class _SimpleWindowParityMixin:
     def chat_thread(self, control_id: str, messages: list[dict[str, str]] | None = None) -> SimpleControlRef:
         return self.add_chat_thread(control_id, messages)  # type: ignore[attr-defined]
     kpi_card = add_kpi_card
-    multi_series_chart = lambda self, cid, chart_type="line", height=160, series=None, labels=None: self.add_chart(cid, chart_type, height, series, labels)  # type: ignore[attr-defined]
     property_grid = lambda self, cid, props: self.add_property_grid(cid, props)  # type: ignore[attr-defined]
     qr_code = lambda self, cid, text, size=140: self.add_qr_code(cid, text, size)  # type: ignore[attr-defined]
-    spreadsheet_grid = lambda self, cid, headers, rows: self.add_table(cid, headers, rows)  # type: ignore[attr-defined]
     unit_input = lambda self, cid, value=0, unit="ms": self.add_unit_input(cid, value, unit)  # type: ignore[attr-defined]
     log_viewer = lambda self, cid, entries=None, height=180: self.add_log_viewer(cid, entries, height)  # type: ignore[attr-defined]
     log_console = lambda self, cid, height=160, lines=None: self.add_console(cid, height, lines)  # type: ignore[attr-defined]
@@ -2053,4 +2132,1022 @@ class _SimpleWindowParityMixin:
         return self.paper(title, f"{price} — {subtitle}".strip(" —"), footer=cta)
 
     product_card = add_product_card
+
+    # ------------------------------------------------------------------
+    # 20 Additional Visual Components (Full Bun Parity)
+    # ------------------------------------------------------------------
+    def add_app_launcher_tile(
+        self,
+        title: str,
+        icon: str = "⚡",
+        description: str = "",
+        on_click: Callable[..., Any] | None = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        cid = str((opts or {}).get("id") or kwargs.get("id") or self._next_id("tile"))  # type: ignore[attr-defined]
+        ecid = _esc(cid)
+        html_doc = (
+            f'<button type="button" class="sg-btn" '
+            f'style="display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:12px 14px;'
+            f'border-radius:10px;border:1px solid var(--card-border);background:var(--card-bg);color:var(--fg);" '
+            f'onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(title)))})">'
+            f'<span style="font-size:24px;line-height:1;">{_esc(icon)}</span>'
+            f'<span style="display:flex;flex-direction:column;gap:2px;min-width:0;">'
+            f'<strong style="font-size:13.5px;">{_esc(title)}</strong>'
+            f'{"<span style=\'font-size:11.5px;opacity:0.75;\'>" + _esc(description) + "</span>" if description else ""}'
+            f'</span></button>'
+        )
+        ref = self._mid_html("app_launcher_tile", html_doc, cid, **{**(opts or {}), **kwargs})
+        if callable(on_click):
+            ref.on_click(on_click)
+        return ref
+
+    def add_color_swatch(
+        self,
+        id_or_colors: str | list[str],
+        colors_or_selected: list[str] | str | None = None,
+        selected_or_opts: str | dict[str, Any] | None = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        if isinstance(id_or_colors, list):
+            cid = self._next_id("color_swatch")  # type: ignore[attr-defined]
+            colors = [str(c) for c in id_or_colors]
+            selected = str(colors_or_selected) if isinstance(colors_or_selected, str) else (colors[0] if colors else "#0284c7")
+            extra_opts = dict(selected_or_opts) if isinstance(selected_or_opts, dict) else {}
+        else:
+            cid = str(id_or_colors)
+            colors = (
+                [str(c) for c in colors_or_selected]
+                if isinstance(colors_or_selected, list)
+                else ["#0284c7", "#38bdf8", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6"]
+            )
+            selected = str(selected_or_opts) if isinstance(selected_or_opts, str) else (colors[0] if colors else "#0284c7")
+            extra_opts = {}
+        merged = {**extra_opts, **(opts or {}), **kwargs}
+        on_change = merged.pop("on_change", None) or merged.pop("onChange", None)
+        ecid = _esc(cid)
+        swatches = "".join(
+            f'<button type="button" class="sg-swatch-btn" data-color="{_esc(c)}" '
+            f'data-active="{"true" if c == selected else "false"}" aria-label="Color {_esc(c)}" '
+            f'style="width:24px;height:24px;border-radius:999px;background:{_esc(c)};cursor:pointer;'
+            f'border:2px solid {"var(--fg)" if c == selected else "transparent"};padding:0;" '
+            f'onclick="var p=this.parentElement;p.querySelectorAll(\'.sg-swatch-btn\').forEach(function(b){{b.setAttribute(\'data-active\',\'false\');b.style.borderColor=\'transparent\';}});'
+            f'this.setAttribute(\'data-active\',\'true\');this.style.borderColor=\'var(--fg)\';'
+            f'window.sgEmit(\'{ecid}\',\'change\',{_esc(json.dumps(c))})"></button>'
+            for c in colors
+        )
+        ref = self._mid_html(
+            "color_swatch",
+            f'<div class="sg-chips" style="gap:8px;">{swatches}</div>',
+            cid,
+            value=selected,
+            colors=colors,
+            **merged,
+        )
+        if callable(on_change):
+            ref.on_change(on_change)
+        return ref
+
+    color_swatch = add_color_swatch
+
+    def add_data_table(
+        self,
+        id_or_columns: str | list[str],
+        rows_or_columns: list[Any] | None = None,
+        on_select_or_rows: Any = None,
+        on_select: Callable[..., Any] | None = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        return self.add_table(id_or_columns, rows_or_columns or [], on_select_or_rows, on_select, opts=opts, **kwargs)  # type: ignore[attr-defined]
+
+    def add_diff_editor(
+        self,
+        id_or_original: str = "",
+        original_or_modified: str = "",
+        modified_or_opts: str | dict[str, Any] | None = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        if isinstance(modified_or_opts, str):
+            cid = id_or_original
+            ref = self.add_diff_view(original_or_modified, modified_or_opts, opts=opts, **kwargs)  # type: ignore[attr-defined]
+            if cid:
+                ref.id(cid)
+            return ref
+        extra = modified_or_opts if isinstance(modified_or_opts, dict) else {}
+        merged = {**extra, **(opts or {}), **kwargs}
+        return self.add_diff_view(id_or_original, original_or_modified, opts=merged)  # type: ignore[attr-defined]
+
+    def add_display_container(
+        self,
+        title: str = "",
+        subtitle: str = "",
+        badge: str = "",
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        return self.add_hero_display(title, subtitle, badge, opts=opts, **kwargs)  # type: ignore[attr-defined]
+
+    def add_fields_row(
+        self,
+        fields: list[dict[str, Any]],
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        cols: list[str] = []
+        for idx, f in enumerate(fields):
+            fid = str(f.get("id") or f"field_{idx + 1}")
+            lbl = str(f.get("label") or fid)
+            ph = str(f.get("placeholder") or "")
+            val = "" if f.get("value") is None else str(f.get("value"))
+            self.form_values_store.setdefault(fid, val)  # type: ignore[attr-defined]
+            self._control_index.setdefault(  # type: ignore[attr-defined]
+                fid,
+                {"id": fid, "control_type": "text_input", "label": lbl, "value": val, "placeholder": ph},
+            )
+            efid = _esc(fid)
+            cols.append(
+                f'<div style="flex:1 1 140px;display:flex;flex-direction:column;gap:4px;min-width:0;">'
+                f'<label for="{efid}" style="font-size:12px;font-weight:600;opacity:0.85;">{_esc(lbl)}</label>'
+                f'<input id="{efid}" class="sg-input" value="{_esc(val)}" placeholder="{_esc(ph)}" '
+                f'oninput="window.sgEmit(\'{efid}\',\'change\',this.value)"></div>'
+            )
+        html_doc = f'<div class="rad-row" style="gap:10px;align-items:flex-end;flex-wrap:wrap;">{"".join(cols)}</div>'
+        return self._mid_html("fields_row", html_doc, rowFields=list(fields), **{**(opts or {}), **kwargs})
+
+    def add_grid(self, columns: int = 2, gap: int = 12, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
+        cols = max(1, int(columns))
+        g = max(0, int(gap))
+        html_doc = (
+            f'<div class="sg-grid" style="display:grid;grid-template-columns:repeat({cols},minmax(0,1fr));gap:{g}px;'
+            f'border:1px dashed var(--card-border);border-radius:10px;padding:10px;min-height:60px;"></div>'
+        )
+        return self._mid_html("grid", html_doc, columns=cols, gap=g, **{**(opts or {}), **kwargs})
+
+    def add_group_box(
+        self,
+        title: str = "",
+        width: int | None = None,
+        height: int = 180,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        w_style = f"width:{int(width)}px;" if width is not None else "width:100%;"
+        html_doc = (
+            f'<fieldset class="sg-card" style="{w_style}min-height:{int(height)}px;margin:0;padding:12px;'
+            f'border:1px solid var(--card-border);border-radius:10px;">'
+            f'{"<legend style=\'padding:0 6px;font-weight:700;font-size:12.5px;\'>" + _esc(title) + "</legend>" if title else ""}'
+            f'</fieldset>'
+        )
+        extra: dict[str, Any] = {"height": int(height), "caption": title}
+        if width is not None:
+            extra["width"] = int(width)
+        return self._mid_html("group_box", html_doc, **{**extra, **(opts or {}), **kwargs})
+
+    def add_key_value_card(
+        self,
+        control_id: str,
+        title: str,
+        keys: list[str],
+        values: list[Any],
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        props = {str(k): (values[i] if i < len(values) else "") for i, k in enumerate(keys)}
+        rows_html = "".join(
+            f'<tr><th scope="row" class="sg-prop-key">{_esc(k)}</th><td class="sg-prop-val">{_esc(v)}</td></tr>'
+            for k, v in props.items()
+        )
+        html_doc = (
+            f'<div style="border:1px solid var(--card-border);border-radius:10px;padding:12px;background:var(--card-bg);">'
+            f'<div style="font-weight:700;font-size:13.5px;margin-bottom:8px;">{_esc(title)}</div>'
+            f'<table class="sg-table sg-prop-table"><tbody>{rows_html}</tbody></table></div>'
+        )
+        return self._mid_html("key_value_card", html_doc, control_id, title=title, properties=props, **{**(opts or {}), **kwargs})
+
+    def add_rating_breakdown(
+        self,
+        control_id: str = "rating_bd",
+        score: float = 4.5,
+        reviews: int = 120,
+        percentages: list[float] | None = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        pcts = list(percentages if percentages is not None else [72, 16, 7, 3, 2])
+        while len(pcts) < 5:
+            pcts.append(0)
+        filled = max(0, min(5, round(float(score))))
+        stars = "★" * filled + "☆" * (5 - filled)
+        bars = "".join(
+            f'<div style="display:flex;align-items:center;gap:8px;font-size:11.5px;">'
+            f'<span style="width:28px;text-align:right;">{5 - i}★</span>'
+            f'<div style="flex:1;height:7px;border-radius:999px;background:rgba(128,128,128,0.18);overflow:hidden;">'
+            f'<div style="height:100%;width:{max(0, min(100, float(pcts[i]))):.1f}%;background:var(--warning,#f59e0b);border-radius:999px;"></div></div>'
+            f'<span style="width:34px;opacity:0.75;">{int(round(float(pcts[i])))}%</span></div>'
+            for i in range(5)
+        )
+        html_doc = (
+            f'<div style="border:1px solid var(--card-border);border-radius:10px;padding:12px;background:var(--card-bg);display:flex;flex-direction:column;gap:8px;">'
+            f'<div style="display:flex;align-items:baseline;gap:10px;">'
+            f'<span style="font-size:22px;font-weight:800;">{_esc(f"{float(score):.1f}")}</span>'
+            f'<span style="color:var(--warning,#f59e0b);font-size:15px;">{stars}</span>'
+            f'<span style="font-size:12px;opacity:0.7;">({_esc(int(reviews))} reviews)</span></div>'
+            f'<div style="display:flex;flex-direction:column;gap:4px;">{bars}</div></div>'
+        )
+        return self._mid_html("rating_breakdown", html_doc, control_id, value=score, **{**(opts or {}), **kwargs})
+
+    def add_resource_monitor(
+        self,
+        control_id: str = "sys_res",
+        cpu: float = 38,
+        ram: float = 54,
+        disk: float = 68,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        metrics = [
+            ("CPU", float(cpu), "var(--info, #38bdf8)"),
+            ("RAM", float(ram), "var(--accent, #0284c7)"),
+            ("Disk", float(disk), "var(--success, #10b981)" if float(disk) < 85 else "var(--warning, #f59e0b)"),
+        ]
+        rows = "".join(
+            f'<div style="display:flex;align-items:center;gap:10px;font-size:12px;">'
+            f'<span style="width:40px;font-weight:600;">{lbl}</span>'
+            f'<div style="flex:1;height:8px;border-radius:999px;background:rgba(128,128,128,0.18);overflow:hidden;">'
+            f'<div style="height:100%;width:{max(0.0, min(100.0, val)):.1f}%;background:{color};border-radius:999px;"></div></div>'
+            f'<span style="width:38px;text-align:right;font-variant-numeric:tabular-nums;">{int(round(val))}%</span></div>'
+            for lbl, val, color in metrics
+        )
+        html_doc = (
+            f'<div style="border:1px solid var(--card-border);border-radius:10px;padding:10px 12px;'
+            f'background:var(--card-bg);display:flex;flex-direction:column;gap:7px;">{rows}</div>'
+        )
+        return self._mid_html("resource_monitor", html_doc, control_id, cpu=cpu, ram=ram, disk=disk, **{**(opts or {}), **kwargs})
+
+    def add_scroll_view(
+        self,
+        width: int | None = None,
+        height: int = 240,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        w_style = f"width:{int(width)}px;" if width is not None else "width:100%;"
+        content = _esc((opts or {}).get("text") or kwargs.get("text") or "")
+        html_doc = (
+            f'<div style="{w_style}height:{int(height)}px;overflow-y:auto;'
+            f'border:1px solid var(--card-border);border-radius:10px;padding:10px;background:var(--card-bg);">{content}</div>'
+        )
+        extra: dict[str, Any] = {"height": int(height)}
+        if width is not None:
+            extra["width"] = int(width)
+        return self._mid_html("scroll_view", html_doc, **{**extra, **(opts or {}), **kwargs})
+
+    def add_segment_distribution_bar(
+        self,
+        control_id: str,
+        segments: list[dict[str, Any]],
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        segs = list(segments or [])
+        palette = ["#0284c7", "#10b981", "#f59e0b", "#8b5cf6", "#ef4444", "#06b6d4"]
+        total = sum(max(0.0, float(s.get("value", 0))) for s in segs) or 1.0
+        bar_parts = []
+        leg_parts = []
+        for idx, s in enumerate(segs):
+            val = max(0.0, float(s.get("value", 0)))
+            pct = (val / total) * 100.0
+            color = _esc(s.get("color") or palette[idx % len(palette)])
+            lbl = _esc(s.get("label", f"Seg {idx + 1}"))
+            bar_parts.append(f'<div title="{lbl}: {pct:.1f}%" style="width:{pct:.2f}%;height:100%;background:{color};"></div>')
+            leg_parts.append(
+                f'<span style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;">'
+                f'<span style="width:9px;height:9px;border-radius:999px;background:{color};display:inline-block;"></span>'
+                f'<span>{lbl}</span><span style="opacity:0.7;">({pct:.0f}%)</span></span>'
+            )
+        html_doc = (
+            f'<div style="display:flex;flex-direction:column;gap:7px;">'
+            f'<div style="display:flex;width:100%;height:12px;border-radius:999px;overflow:hidden;background:rgba(128,128,128,0.16);">{"".join(bar_parts)}</div>'
+            f'<div style="display:flex;flex-wrap:wrap;gap:10px;">{"".join(leg_parts)}</div></div>'
+        )
+        return self._mid_html("segment_distribution_bar", html_doc, control_id, segments=segs, **{**(opts or {}), **kwargs})
+
+    add_segmented_progress = add_segment_distribution_bar
+
+    def add_spinner(self, size: int = 28, text: str = "Loading...", opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
+        sz = max(12, int(size))
+        txt_html = f'<span style="font-size:13px;opacity:0.85;">{_esc(text)}</span>' if text else ""
+        html_doc = (
+            f'<div style="display:inline-flex;align-items:center;gap:10px;">'
+            f'<div class="sg-dlg-spinner" style="width:{sz}px;height:{sz}px;" role="status" aria-label="{_esc(text or "Loading")}"></div>'
+            f'{txt_html}</div>'
+        )
+        return self._mid_html("spinner", html_doc, caption=text, **{**(opts or {}), **kwargs})
+
+    def add_status_dock(self, items: list[dict[str, Any]] | None = None, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
+        dock_items = list(
+            items
+            if items is not None
+            else [
+                {"icon": "🟢", "label": "Backend", "value": "Online"},
+                {"icon": "⚡", "label": "Latency", "value": "18ms"},
+                {"icon": "💾", "label": "Memory", "value": "48 MB"},
+            ]
+        )
+        pills = "".join(
+            f'<div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;'
+            f'border:1px solid var(--card-border);background:rgba(128,128,128,0.08);font-size:12px;">'
+            f'<span>{_esc(it.get("icon", "•"))}</span>'
+            f'<span style="opacity:0.75;">{_esc(it.get("label", ""))}</span>'
+            f'<strong>{_esc(it.get("value", ""))}</strong></div>'
+            for it in dock_items
+        )
+        html_doc = (
+            f'<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 10px;'
+            f'border:1px solid var(--card-border);border-radius:10px;background:var(--card-bg);">{pills}</div>'
+        )
+        return self._mid_html("status_dock", html_doc, dockItems=dock_items, **{**(opts or {}), **kwargs})
+
+    def add_toolbar_item(
+        self,
+        label: str,
+        icon: str = "",
+        on_click: Callable[..., Any] | None = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        cid = str((opts or {}).get("id") or kwargs.get("id") or self._next_id("tbi"))  # type: ignore[attr-defined]
+        ecid = _esc(cid)
+        prefix = f"{_esc(icon)} " if icon else ""
+        html_doc = (
+            f'<button type="button" class="sg-btn" '
+            f'onclick="window.sgEmit(\'{ecid}\',\'click\',{_esc(json.dumps(str(label)))})">{prefix}{_esc(label)}</button>'
+        )
+        ref = self._mid_html("toolbar_item", html_doc, cid, **{**(opts or {}), **kwargs})
+        if callable(on_click):
+            ref.on_click(on_click)
+        return ref
+
+    def add_tooltip_box(
+        self,
+        id_or_trigger: str = "Hover Me ℹ️",
+        trigger_or_tooltip: str | None = None,
+        tooltip_or_opts: str | dict[str, Any] | None = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        cid: str | None = None
+        if isinstance(tooltip_or_opts, str):
+            cid = str(id_or_trigger)
+            trigger_txt = str(trigger_or_tooltip or "Hover Me ℹ️")
+            tip_txt = tooltip_or_opts
+            merged = {**(opts or {}), **kwargs}
+        elif isinstance(trigger_or_tooltip, str):
+            trigger_txt = str(id_or_trigger)
+            tip_txt = trigger_or_tooltip
+            extra = tooltip_or_opts if isinstance(tooltip_or_opts, dict) else {}
+            merged = {**extra, **(opts or {}), **kwargs}
+        else:
+            trigger_txt = str(id_or_trigger)
+            tip_txt = "Helpful information popup"
+            merged = {**(opts or {}), **kwargs}
+        html_doc = (
+            f'<span class="sg-tooltip-box" title="{_esc(tip_txt)}" data-tooltip="{_esc(tip_txt)}" '
+            f'style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;'
+            f'border:1px dashed var(--card-border);cursor:help;">{_esc(trigger_txt)}</span>'
+        )
+        return self._mid_html("tooltip_box", html_doc, cid, tooltip=tip_txt, content=tip_txt, **merged)
+
+    def add_tree_node(
+        self,
+        label: str,
+        children: list[Any] | None = None,
+        opts: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> SimpleControlRef:
+        kids = list(children or [])
+        items_html = "".join(f'<div class="sg-list-group-item" style="padding:4px 8px;">{_esc(ch)}</div>' for ch in kids)
+        html_doc = (
+            f'<details class="sg-disclosure" open><summary>{_esc(label)}</summary>'
+            f'<div class="sg-disclosure-body" style="padding-left:14px;">{items_html}</div></details>'
+        )
+        return self._mid_html("tree_node", html_doc, caption=label, items=kids, **{**(opts or {}), **kwargs})
+
+    # ------------------------------------------------------------------
+    # Remaining SimpleWindow Control, Layout, Batch, Event & Getter Parity
+    # ------------------------------------------------------------------
+    def add(self, spec_or_type: dict[str, Any] | str, **kwargs: Any) -> SimpleControlRef:
+        if isinstance(spec_or_type, dict):
+            spec = {**spec_or_type, **kwargs}
+        else:
+            spec = {"control_type": str(spec_or_type), **kwargs}
+        return self._register_control(spec)  # type: ignore[attr-defined]
+
+    def control(self, control_id: str) -> SimpleControlRef:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        if not spec:
+            raise KeyError(f"[SimpleGUI] Control '{control_id}' not found on window '{self.title}'")  # type: ignore[attr-defined]
+        return SimpleControlRef(self, spec)
+
+    ref = control
+
+    def get_ref(self, control_id: str) -> SimpleControlRef | None:
+        return self.get_control(control_id)  # type: ignore[attr-defined]
+
+    def require_control(self, control_id: str) -> str:
+        if not self.has_control(control_id):  # type: ignore[attr-defined]
+            raise KeyError(f"[SimpleGUI] Required control '{control_id}' not found on window '{self.title}'")  # type: ignore[attr-defined]
+        return control_id
+
+    def row_start(self) -> Any:
+        return self.begin_row()  # type: ignore[attr-defined]
+
+    def row_end(self) -> Any:
+        return self.end_row()  # type: ignore[attr-defined]
+
+    def box_start(self, title: str = "") -> Any:
+        return self.begin_card(title)  # type: ignore[attr-defined]
+
+    def box_end(self) -> Any:
+        return self.end_card()  # type: ignore[attr-defined]
+
+    def card_with_title(
+        self,
+        name_or_title: str = "",
+        title_or_callback: str | Callable[..., Any] | None = None,
+        maybe_callback: Callable[..., Any] | None = None,
+    ) -> Any:
+        if callable(title_or_callback):
+            title = str(name_or_title)
+            cb: Callable[..., Any] | None = title_or_callback
+        elif isinstance(title_or_callback, str):
+            title = title_or_callback
+            cb = maybe_callback
+        else:
+            title = str(name_or_title)
+            cb = maybe_callback
+        if cb is None:
+            return self.card(title)  # type: ignore[attr-defined]
+        self.begin_card(title)  # type: ignore[attr-defined]
+        try:
+            invoke_callback(cb, self, None)
+        finally:
+            self.end_card()  # type: ignore[attr-defined]
+        return self
+
+    def group(self, _name: str, title: str, callback: Callable[..., Any] | None = None) -> Any:
+        return self.card_with_title(_name, title, callback)
+
+    def build_form_spec(self) -> dict[str, Any]:
+        return self.get_form_spec()  # type: ignore[attr-defined]
+
+    def get_non_visual_controls(self) -> list[dict[str, Any]]:
+        return list(getattr(self, "non_visual_controls", []))
+
+    def get_control_spec(self, control_id: str) -> dict[str, Any] | None:
+        return self.find_control(control_id)  # type: ignore[attr-defined]
+
+    def get_control_kind(self, control_id: str) -> str:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        if not spec:
+            return "unknown"
+        return str(spec.get("_sgu_component") or spec.get("_mid_type") or spec.get("control_type") or spec.get("type") or "unknown")
+
+    file_path_bar = add_file_path_bar
+    popup_menu = add_dropdown_menu
+
+    @property
+    def dialog(self) -> Any:
+        return self.dialogs  # type: ignore[attr-defined]
+
+    def confirm_delete(
+        self,
+        what: str = "this item",
+        opts: dict[str, Any] | None = None,
+        callback: Callable[[bool], Any] | None = None,
+    ) -> bool:
+        return self.dialogs.confirm_delete(what, opts=opts, callback=callback)  # type: ignore[attr-defined]
+
+    def hide_loading(self) -> Any:
+        self.close_dialog()  # type: ignore[attr-defined]
+        return self
+
+    def open_files_dialog(self, opts: dict[str, Any] | None = None, callback: Callable[[list[str]], Any] | None = None) -> list[str]:
+        return self.open_files(opts, callback=callback)  # type: ignore[attr-defined]
+
+    def open_modal(self, modal_id: str) -> Any:
+        spec = self.find_control(modal_id)  # type: ignore[attr-defined]
+        if spec:
+            spec["is_open"] = True
+        if getattr(self, "is_window_running", False):
+            sid = json.dumps(str(modal_id))
+            self.eval_js(f"if(window.openModal)window.openModal({sid});else{{var el=document.getElementById({sid});if(el)el.style.display='flex';}}")  # type: ignore[attr-defined]
+        return self
+
+    def close_modal(self, modal_id: str) -> Any:
+        spec = self.find_control(modal_id)  # type: ignore[attr-defined]
+        if spec:
+            spec["is_open"] = False
+        if getattr(self, "is_window_running", False):
+            sid = json.dumps(str(modal_id))
+            self.eval_js(f"if(window.closeModal)window.closeModal({sid});else{{var el=document.getElementById({sid});if(el)el.style.display='none';}}")  # type: ignore[attr-defined]
+        return self
+
+    def batch_enable_controls(self, ids: list[str]) -> Any:
+        return self.enable_controls(ids)  # type: ignore[attr-defined]
+
+    def batch_disable_controls(self, ids: list[str]) -> Any:
+        return self.disable_controls(ids)  # type: ignore[attr-defined]
+
+    def batch_show_controls(self, ids: list[str]) -> Any:
+        return self.show_controls(ids)  # type: ignore[attr-defined]
+
+    def batch_hide_controls(self, ids: list[str]) -> Any:
+        return self.hide_controls(ids)  # type: ignore[attr-defined]
+
+    def get_many_texts(self, names: list[str]) -> dict[str, str]:
+        return {name: self.get_text(name) for name in names}  # type: ignore[attr-defined]
+
+    def get_many_checked(self, names: list[str]) -> dict[str, bool]:
+        return {name: self.get_bool(name) for name in names}  # type: ignore[attr-defined]
+
+    def get_many_numbers(self, names: list[str]) -> dict[str, int]:
+        return {name: self.get_int(name) for name in names}  # type: ignore[attr-defined]
+
+    def get_many_enabled(self, names: list[str]) -> dict[str, bool]:
+        return {name: self.get_control_enabled(name) for name in names}
+
+    def get_many_visibility(self, names: list[str]) -> dict[str, bool]:
+        return {name: self.get_control_visible(name) for name in names}
+
+    def reset_many(self, names: list[str]) -> Any:
+        for name in names:
+            spec = self.find_control(name)  # type: ignore[attr-defined]
+            if not spec:
+                continue
+            ctype = str(spec.get("control_type") or "").lower()
+            if ctype in ("checkbox", "switch", "form_switch"):
+                self.set_bool(name, False)  # type: ignore[attr-defined]
+            elif ctype in ("slider", "progress_bar", "stepper", "form_slider", "form_number"):
+                self.set_value(name, spec.get("min_value", 0))  # type: ignore[attr-defined]
+            else:
+                self.set_text(name, "")  # type: ignore[attr-defined]
+        return self
+
+    def get_list_selected_indexes(self, control_id: str) -> list[int]:
+        items = self.get_list_items(control_id)
+        val = self.get_value(control_id)  # type: ignore[attr-defined]
+        if isinstance(val, list):
+            return [items.index(v) for v in val if v in items]
+        if val in items:
+            return [items.index(val)]
+        return []
+
+    def get_list_selected_texts(self, control_id: str) -> list[str]:
+        items = self.get_list_items(control_id)
+        return [str(items[i]) for i in self.get_list_selected_indexes(control_id) if 0 <= i < len(items)]
+
+    def set_list_selected_indexes(self, control_id: str, indexes: list[int]) -> Any:
+        items = self.get_list_items(control_id)
+        selected = [items[int(i)] for i in indexes if 0 <= int(i) < len(items)]
+        return self.set_value(control_id, selected)  # type: ignore[attr-defined]
+
+    def set_list_multi_select(self, control_id: str, enabled: bool = True) -> Any:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        if spec:
+            spec["multi_select"] = bool(enabled)
+            spec["multiple"] = bool(enabled)
+        return self
+
+    def remove_selected_list_items(self, control_id: str) -> list[Any]:
+        sel_idxs = set(self.get_list_selected_indexes(control_id))
+        items = self.get_list_items(control_id)
+        removed = [it for idx, it in enumerate(items) if idx in sel_idxs]
+        remaining = [it for idx, it in enumerate(items) if idx not in sel_idxs]
+        self.set_list_items(control_id, remaining)
+        return removed
+
+    def grid_add_row(self, control_id: str, row: list[Any]) -> Any:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        if not spec:
+            return self
+        rows = list(spec.get("rows") or [])
+        rows.append(list(row))
+        spec["rows"] = rows
+        if spec.get("_sgu_component") == "spreadsheetGrid":
+            spec["text"] = render_ui_component("spreadsheetGrid", {"columns": spec.get("columns") or spec.get("headers") or [], "rows": rows})
+            self.ui_call(control_id, "setRows", rows)
+        else:
+            self.set_table_rows(control_id, rows)  # type: ignore[attr-defined]
+        return self
+
+    def grid_delete_row(self, control_id: str, index: int) -> Any:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        if not spec:
+            return self
+        rows = list(spec.get("rows") or [])
+        if 0 <= int(index) < len(rows):
+            rows.pop(int(index))
+            spec["rows"] = rows
+            if spec.get("_sgu_component") == "spreadsheetGrid":
+                spec["text"] = render_ui_component("spreadsheetGrid", {"columns": spec.get("columns") or spec.get("headers") or [], "rows": rows})
+                self.ui_call(control_id, "setRows", rows)
+            else:
+                self.set_table_rows(control_id, rows)  # type: ignore[attr-defined]
+        return self
+
+    def get_state_f64(self, key: str, default: float = 0.0) -> float:
+        return self.get_state_float_or(key, default)  # type: ignore[attr-defined]
+
+    def get_state_f64_or(self, key: str, fallback: float = 0.0) -> float:
+        return self.get_state_float_or(key, fallback)  # type: ignore[attr-defined]
+
+    def set_state_f64(self, key: str, value: float) -> Any:
+        return self.set_state_float(key, value)  # type: ignore[attr-defined]
+
+    def get_value_int(self, control_id: str, default: int = 0) -> int:
+        return self.get_int(control_id, default)  # type: ignore[attr-defined]
+
+    def increment_value(self, control_id: str, delta: int | float = 1) -> int | float:
+        return self.increment(control_id, delta)  # type: ignore[attr-defined]
+
+    def load_app_state_or(self, app_id: str | None = None) -> bool:
+        try:
+            if not self.has_saved_app_state(app_id):  # type: ignore[attr-defined]
+                return False
+            self.load_app_state(app_id)  # type: ignore[attr-defined]
+            return True
+        except Exception:
+            return False
+
+    def enable_auto_save_state(self, _app_name: str | None = None) -> Any:
+        return self.enable_auto_save()  # type: ignore[attr-defined]
+
+    def collect(self) -> list[dict[str, Any]]:
+        return list(getattr(self, "controls", []))
+
+    def collect_and_bind(self) -> list[dict[str, Any]]:
+        return self.collect()
+
+    def collect_selectors(self) -> list[dict[str, Any]]:
+        return [c for c in self.collect() if c.get("is_theme_selector") or c.get("control_type") in ("dropdown", "form_dropdown")]
+
+    def run_filter(self, table_id: str, source_rows: list[list[Any]], query: str = "") -> list[list[Any]]:
+        q = str(query or "").strip().lower()
+        filtered = list(source_rows) if not q else [r for r in source_rows if any(q in str(cell).lower() for cell in (r or []))]
+        self.set_table_rows(table_id, filtered)  # type: ignore[attr-defined]
+        return filtered
+
+    def set_prompt_generating(self, control_id: str, generating: bool = True) -> Any:
+        return self.ui_call(control_id, "setGenerating", bool(generating))
+
+    def get_caption(self, control_id: str) -> str:
+        return self.get_text(control_id)  # type: ignore[attr-defined]
+
+    def get_subtitle(self) -> str:
+        return str(getattr(self, "_subtitle", ""))
+
+    def get_progress(self, control_id: str) -> float:
+        return self.get_float(control_id, 0.0)  # type: ignore[attr-defined]
+
+    def get_control_alignment(self, control_id: str) -> str:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        return str(spec.get("text_align") or spec.get("alignment") or "left") if spec else "left"
+
+    def get_control_enabled(self, control_id: str) -> bool:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        return bool(spec.get("enabled", True)) if spec else False
+
+    def get_control_visible(self, control_id: str) -> bool:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        return bool(spec.get("visible", True)) if spec else False
+
+    def get_control_expand_fill(self, control_id: str) -> bool:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        return bool(spec.get("expand_fill") or spec.get("expandFill")) if spec else False
+
+    def get_control_cursor(self, control_id: str) -> str:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        if not spec:
+            return "default"
+        return str(spec.get("cursor") or (spec.get("custom_styles") or {}).get("cursor") or "default")
+
+    def set_control_cursor(self, control_id: str, cursor_name: str) -> Any:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        if spec:
+            spec["cursor"] = str(cursor_name)
+            spec.setdefault("custom_styles", {})["cursor"] = str(cursor_name)
+            self._push_dom_update(control_id, {"style": {"cursor": str(cursor_name)}})  # type: ignore[attr-defined]
+        return self
+
+    # Event Aliases
+    def on_event(self, control_id: str, event_name: str, handler: Callable[..., Any]) -> Any:
+        return self._register_event(control_id, event_name, handler)  # type: ignore[attr-defined]
+
+    on = on_event
+    bind_event = on_event
+    bind_control_event = on_event
+
+    def bind_hover(self, control_id: str, handler: Callable[..., Any]) -> Any:
+        return self.on_hover(control_id, handler)  # type: ignore[attr-defined]
+
+    def bind_key(self, key: str, handler: Callable[..., Any]) -> Any:
+        return self.on_shortcut(key, handler)  # type: ignore[attr-defined]
+
+    def on_dblclick(self, control_id: str, handler: Callable[..., Any]) -> Any:
+        return self.on_double_click(control_id, handler)  # type: ignore[attr-defined]
+
+    bind_dblclick = on_dblclick
+
+    def _last_control_id(self) -> str | None:
+        ctrls = getattr(self, "controls", [])
+        return str(ctrls[-1]["id"]) if ctrls else None
+
+    def onclick(self, id_or_handler: str | Callable[..., Any], handler: Callable[..., Any] | None = None) -> Any:
+        if callable(id_or_handler):
+            cid = self._last_control_id()
+            if cid:
+                self.on_click(cid, id_or_handler)  # type: ignore[attr-defined]
+        elif handler is not None:
+            self.on_click(id_or_handler, handler)  # type: ignore[attr-defined]
+        return self
+
+    def onchange(self, id_or_handler: str | Callable[..., Any], handler: Callable[..., Any] | None = None) -> Any:
+        if callable(id_or_handler):
+            cid = self._last_control_id()
+            if cid:
+                self.on_change(cid, id_or_handler)  # type: ignore[attr-defined]
+        elif handler is not None:
+            self.on_change(id_or_handler, handler)  # type: ignore[attr-defined]
+        return self
+
+    def onenter(self, id_or_handler: str | Callable[..., Any], handler: Callable[..., Any] | None = None) -> Any:
+        if callable(id_or_handler):
+            cid = self._last_control_id()
+            if cid:
+                self.on_enter(cid, id_or_handler)  # type: ignore[attr-defined]
+        elif handler is not None:
+            self.on_enter(id_or_handler, handler)  # type: ignore[attr-defined]
+        return self
+
+    def on_blur(self, handler: Callable[..., Any]) -> Any:
+        return self.on_lifecycle("blur", handler)  # type: ignore[attr-defined]
+
+    def on_focus(self, handler: Callable[..., Any]) -> Any:
+        return self.on_lifecycle("focus", handler)  # type: ignore[attr-defined]
+
+    def on_resize(self, handler: Callable[..., Any]) -> Any:
+        return self.on_lifecycle("resize", handler)  # type: ignore[attr-defined]
+
+    def on_list_double_click(self, control_id: str, handler: Callable[..., Any]) -> Any:
+        return self.on_double_click(control_id, handler)  # type: ignore[attr-defined]
+
+    def on_select_item(self, control_id: str, handler: Callable[..., Any]) -> Any:
+        return self.on_change(control_id, handler)  # type: ignore[attr-defined]
+
+    def attach_window_shortcuts(self) -> Any:
+        return self
+
+    # Window Getters & Presets
+    def apply_theme(self, theme_key: str) -> Any:
+        return self.set_theme(theme_key, persist=False)  # type: ignore[attr-defined]
+
+    apply_theme_by_name = apply_theme
+
+    def host_in_browser(self, host: str = "127.0.0.1", port: int = 0, open_browser: bool = False, block: bool = False) -> Any:
+        return self.serve(host=host, port=port, open_browser=open_browser, block=block)  # type: ignore[attr-defined]
+
+    def is_hosted_in_browser(self) -> bool:
+        return bool(getattr(self, "_is_hosted", False))
+
+    def eval(self, code: str) -> Any:
+        return self.eval_js(code)  # type: ignore[attr-defined]
+
+    def force_exit(self, code: int = 0) -> None:
+        import sys
+        self.close()  # type: ignore[attr-defined]
+        sys.exit(int(code))
+
+    def handle_close(self) -> None:
+        self._handle_close()  # type: ignore[attr-defined]
+
+    def set_position_preset(self, preset: str) -> Any:
+        disp = get_primary_display()
+        wa = disp.get("workArea") or disp
+        x0 = int(wa.get("x", 0))
+        y0 = int(wa.get("y", 0))
+        sw = int(wa.get("width", 1440))
+        sh = int(wa.get("height", 900))
+        w = int(getattr(self, "width", 860))
+        h = int(getattr(self, "height", 620))
+        p = str(preset).strip().lower().replace("_", "-")
+        mapping = {
+            "center": (x0 + max(0, (sw - w) // 2), y0 + max(0, (sh - h) // 2)),
+            "top-left": (x0, y0),
+            "top-right": (x0 + max(0, sw - w), y0),
+            "bottom-left": (x0, y0 + max(0, sh - h)),
+            "bottom-right": (x0 + max(0, sw - w), y0 + max(0, sh - h)),
+            "left": (x0, y0 + max(0, (sh - h) // 2)),
+            "right": (x0 + max(0, sw - w), y0 + max(0, (sh - h) // 2)),
+            "top": (x0 + max(0, (sw - w) // 2), y0),
+            "bottom": (x0 + max(0, (sw - w) // 2), y0 + max(0, sh - h)),
+        }
+        nx, ny = mapping.get(p, mapping["center"])
+        return self.set_position(nx, ny)
+
+    align_window = set_position_preset
+
+    def set_size_preset(self, preset: str) -> Any:
+        presets: dict[str, tuple[int, int]] = {
+            "small": (400, 300),
+            "compact": (400, 300),
+            "medium": (640, 480),
+            "standard": (640, 480),
+            "large": (800, 600),
+            "xlarge": (1024, 768),
+            "hd": (1280, 720),
+            "full_hd": (1920, 1080),
+            "fullhd": (1920, 1080),
+            "dialog": (420, 220),
+            "login": (380, 450),
+            "settings": (550, 400),
+            "sidebar": (300, 600),
+            "splash": (500, 300),
+            "square": (500, 500),
+        }
+        w, h = presets.get(str(preset).strip().lower(), (800, 600))
+        return self.set_size(w, h)  # type: ignore[attr-defined]
+
+    def make_fixed_dialog(self, title: str, width: int, height: int) -> Any:
+        self.set_title(title)  # type: ignore[attr-defined]
+        return self.set_fixed_size(width, height)
+
+    def make_frameless(self) -> Any:
+        self._frameless = True
+        self._titlebar_visible = False
+        return self
+
+    def make_splash_screen(self, width: int, height: int) -> Any:
+        self.make_frameless()
+        return self.set_fixed_size(width, height)
+
+    def make_utility_panel(self) -> Any:
+        self._window_level = "floating"
+        return self.set_always_on_top(True)  # type: ignore[attr-defined]
+
+    def bounce_dock_icon(self, critical: bool = False) -> Any:
+        self._last_attention_critical = bool(critical)
+        return self
+
+    bounce_dock = bounce_dock_icon
+    request_attention = bounce_dock_icon
+    flash_and_shake = shake_window
+
+    def flash_controls(self, ids: list[str]) -> Any:
+        for cid in ids:
+            self.flash_control(cid)
+        return self
+
+    def highlight_controls(self, ids: list[str], duration_ms: int = 1000) -> Any:
+        for cid in ids:
+            self.highlight_control(cid, duration_ms=duration_ms)
+        return self
+
+    def set_cursor(self, cursor_name: str) -> Any:
+        self._cursor = str(cursor_name or "default")
+        if getattr(self, "is_window_running", False):
+            self.eval_js(f"document.body.style.cursor = {json.dumps(self._cursor)};")  # type: ignore[attr-defined]
+        return self
+
+    def reset_cursor(self) -> Any:
+        return self.set_cursor("default")
+
+    def set_default_button(self, control_id: str) -> Any:
+        spec = self.find_control(control_id)  # type: ignore[attr-defined]
+        if spec:
+            spec["is_default"] = True
+        return self
+
+    def set_title_visible(self, visible: bool = True) -> Any:
+        self._title_visible = bool(visible)
+        return self
+
+    def set_level_type(self, level: str = "normal") -> Any:
+        return self.set_window_level(level)
+
+    def reset_aspect_ratio(self) -> Any:
+        self._aspect_ratio = None
+        self._has_aspect_ratio = False
+        return self
+
+    def has_aspect_ratio(self) -> bool:
+        return bool(getattr(self, "_has_aspect_ratio", False))
+
+    def get_always_on_top(self) -> bool:
+        return bool(getattr(self, "always_on_top", False))
+
+    def get_available_width(self) -> int:
+        return max(100, int(getattr(self, "width", 860)) - int(getattr(self, "padding", 18)) * 2)
+
+    def get_closable(self) -> bool:
+        return bool(getattr(self, "_closable", True))
+
+    def get_cursor(self) -> str:
+        return str(getattr(self, "_cursor", "default"))
+
+    def get_debug_mode(self) -> bool:
+        return bool(getattr(self, "debug", False))
+
+    def get_frame(self) -> dict[str, int] | None:
+        if not getattr(self, "is_window_running", False):
+            return None
+        return self.get_bounds()
+
+    def get_has_shadow(self) -> bool:
+        return bool(getattr(self, "_has_shadow", True))
+
+    def get_height(self) -> int:
+        return int(getattr(self, "height", 620))
+
+    def get_width(self) -> int:
+        return int(getattr(self, "width", 860))
+
+    def get_x(self) -> int:
+        return self.get_position()[0]
+
+    def get_y(self) -> int:
+        return self.get_position()[1]
+
+    def get_maximizable(self) -> bool:
+        return bool(getattr(self, "_maximizable", True))
+
+    def get_minimizable(self) -> bool:
+        return bool(getattr(self, "_minimizable", True))
+
+    def get_movable(self) -> bool:
+        return bool(getattr(self, "_movable", True))
+
+    def get_movable_by_window_background(self) -> bool:
+        return bool(getattr(self, "_movable_by_bg", False))
+
+    def get_opacity(self) -> float:
+        return float(getattr(self, "_opacity", 1.0))
+
+    def get_padding(self) -> int:
+        return int(getattr(self, "padding", 18))
+
+    def get_resizable(self) -> bool:
+        return bool(getattr(self, "_resizable", True))
+
+    def get_responsive_layout(self) -> bool:
+        return bool(getattr(self, "responsive", True))
+
+    def get_spacing(self) -> int:
+        return int(getattr(self, "spacing", 12))
+
+    def get_webview(self) -> Any:
+        return getattr(self, "_webview_window", None)
+
+    def get_corner_radius(self) -> int:
+        return int(getattr(self, "_corner_radius", 0))
+
+    def get_ignores_mouse_events(self) -> bool:
+        return bool(getattr(self, "_ignores_mouse_events", False))
+
+    def get_window_level(self) -> str:
+        return str(getattr(self, "_window_level", "floating" if self.get_always_on_top() else "normal"))
+
+    def is_fullscreen(self) -> bool:
+        return bool(getattr(self, "fullscreen", False))
+
+    def is_maximized(self) -> bool:
+        return bool(getattr(self, "_maximized", False))
+
+    def is_minimized(self) -> bool:
+        return bool(getattr(self, "_minimized", False))
+
+    def is_title_visible(self) -> bool:
+        return bool(getattr(self, "_title_visible", True))
+
+    def is_titlebar_visible(self) -> bool:
+        return bool(getattr(self, "_titlebar_visible", not getattr(self, "_frameless", False)))
+
+    def is_visible(self) -> bool:
+        return not bool(getattr(self, "_hidden", False))
+
+    def is_active(self) -> bool:
+        return bool(getattr(self, "is_window_running", False))
+
+    def process_controls(self) -> list[dict[str, Any]]:
+        return self.collect()
+
+    def recalculate_height_y(self, _spec: dict[str, Any] | None = None, _old_h: int = 0, _new_h: int = 0) -> Any:
+        return self
+
+    def recalculate_row_x(self, _spec: dict[str, Any] | None = None, _old_w: int = 0, _new_w: int = 0) -> Any:
+        return self
 

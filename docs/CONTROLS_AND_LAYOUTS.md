@@ -69,7 +69,9 @@ with win.tabs(selected_index=0):
 
 Procedural form: `win.begin_tabs(selected_index=0)`, `win.begin_tab(title)` ... `win.end_tab()`, `win.end_tabs()`.
 
-*(Note: Unlike Bun SimpleGUI, `begin_flex` / `begin_group_box` do not exist separately — use `win.row()` and `win.card()` instead.)*
+Additional container & layout helpers:
+- Procedural aliases: `win.row_start()` / `win.row_end()`, `win.box_start(title)` / `win.box_end()`, `win.begin_flex()` / `win.end_flex()`, `win.begin_group_box(title)` / `win.end_group_box()`, `win.card_with_title(name_or_title, title_or_cb=None, maybe_cb=None)`, `win.group(name, title, cb=None)`.
+- Standalone visual layout elements: `win.add_grid(columns=2, gap=12)`, `win.add_group_box(title="", width=None, height=180)`, and `win.add_scroll_view(width=None, height=240)`.
 
 ### 1.5 Absolute Positioning, Docking & Expand Fill
 
@@ -138,6 +140,8 @@ win.add_divider()
 | `add_button_group` | `add_button_group(buttons, on_click=None, opts=None, **kwargs)` | Grouped row of action buttons (`val` is clicked button label) |
 | `add_quick_action_bar` | `add_quick_action_bar(actions, on_select=None, opts=None, **kwargs)` | Horizontal quick-action strip |
 | `add_floating_toolbar` | `add_floating_toolbar(tools, on_select=None, opts=None, **kwargs)` | Compact tool pill bar |
+| `add_toolbar_item` | `add_toolbar_item(label, icon="", on_click=None, opts=None, **kwargs)` | Single clickable toolbar action button |
+| `add_app_launcher_tile` | `add_app_launcher_tile(title, icon="⚡", description="", on_click=None, opts=None, **kwargs)` | Rich clickable app launcher tile with icon and subtitle |
 
 ```python
 with win.row():
@@ -162,6 +166,7 @@ with win.row():
 | `add_inline_editable_label` | `add_inline_editable_label(control_id=None, text="", opts=None, **kwargs)` | Editable label/heading text |
 | `add_file_picker_field` | `add_file_picker_field(control_id, placeholder="/tmp/demo/file.txt", opts=None, **kwargs)` | Path field + Browse button automatically wired to `win.open_file()` |
 | `add_pin_code` | `add_pin_code(control_id, digits=4, on_change=None, opts=None, **kwargs)` | Multi-digit OTP / PIN entry |
+| `add_fields_row` | `add_fields_row(fields, opts=None, **kwargs)` | Inline row of labeled inputs (`[{"label": ..., "id": ..., "placeholder": ..., "value": ...}]`) with registered IDs and `change` emission |
 
 ```python
 win.add_search_input("Filter users...", on_change=lambda w, q: filter_rows(w, q)).id("txt_filter")
@@ -187,6 +192,7 @@ win.add_pin_code("pin_2fa", digits=6, on_change=lambda w, code: w.set_status(f"P
 | `add_list_box` | `add_list_box(items_or_id, selected_or_items=None, on_change_or_selected=None, on_change=None, opts=None, **kwargs)` | **Dual overload:** `add_list_box(items, ...)` OR `add_list_box("lst_id", items, ...)` (`alias: add_listbox`) |
 | `add_color_well` | `add_color_well(initial_color="#38bdf8", on_change=None, opts=None, **kwargs)` | Color input swatch |
 | `add_color_palette` | `add_color_palette(control_id, colors=None, selected="#0284c7", on_change=None, opts=None, **kwargs)` | Clickable preset color swatches |
+| `add_color_swatch` | `add_color_swatch(id_or_colors, colors_or_selected=None, selected_or_opts=None, opts=None, **kwargs)` | Clickable circular color swatch bar (`alias: color_swatch`) |
 | `add_date_picker` | `add_date_picker(initial_date="", on_change=None, opts=None, **kwargs)` | Date picker (`YYYY-MM-DD`) |
 | `add_time_picker` | `add_time_picker(initial_time="", on_change=None, opts=None, **kwargs)` | Time picker (`HH:MM`) |
 
@@ -202,6 +208,8 @@ win.add_pin_code("pin_2fa", digits=6, on_change=lambda w, code: w.set_status(f"P
 | `add_stepper` | `add_stepper(min_val=0, max_val=100, value=0, on_change=None, opts=None, **kwargs)` | Numeric `-` / `+` stepper input |
 | `add_unit_input` | `add_unit_input(control_id, value=0, unit="ms", opts=None, **kwargs)` | Number input labeled with a unit badge (`ms`, `MB`, `km`, etc.) |
 | `add_progress_bar` | `add_progress_bar(value=0, max_val=100, opts=None, **kwargs)` | Horizontal progress bar (`win.set_value(id, 75)`) |
+| `add_segment_distribution_bar` | `add_segment_distribution_bar(control_id, segments, opts=None, **kwargs)` | Stacked proportional horizontal color bar + legend (`alias: add_segmented_progress`) |
+| `add_spinner` | `add_spinner(size=28, text="Loading...", opts=None, **kwargs)` | Animated loading spinner with optional caption |
 
 ---
 
@@ -212,8 +220,12 @@ win.add_pin_code("pin_2fa", digits=6, on_change=lambda w, code: w.set_status(f"P
 | `add_badge` | `add_badge(text, badge_type="info", opts=None, **kwargs)` | Pill badge (`"info"`, `"success"`, `"warning"`, `"danger"`) |
 | `add_banner` | `add_banner(message, style="info", opts=None, **kwargs)` | Alert banner (`alias: add_status_banner`) |
 | `add_info_callout` | `add_info_callout(title, body="", alert_type="info", opts=None, **kwargs)` | Framed title + message callout (`alias: add_callout_panel`) |
-| `add_hero_banner` | `add_hero_banner(title, subtitle="", badge="", opts=None, **kwargs)` | Prominent hero display panel (`alias: add_hero_display`) |
+| `add_hero_banner` | `add_hero_banner(title, subtitle="", badge="", opts=None, **kwargs)` | Prominent hero display panel (`aliases: add_hero_display, add_display_container`) |
 | `add_link` | `add_link(text, url="#", opts=None, **kwargs)` | Clickable hyperlink (opens external `http(s)` / `mailto:` safely via OS browser) |
+| `add_tooltip_box` | `add_tooltip_box(id_or_trigger="Hover Me ℹ️", trigger_or_tooltip=None, tooltip_or_opts=None, opts=None, **kwargs)` | Hoverable dashed badge with tooltip hint |
+| `hover_card` | `hover_card(label="Details", opts=None, **kwargs)` | Hover-triggered SimpleUI `popover` card (`trigger="hover"`, `variant="text"`) |
+| `anchor` | `anchor(links=None, opts=None, **kwargs)` | Sticky/section anchor navigation (`aliases: add_anchor, anchor_links`) |
+| `watermark` | `watermark(mark="CONFIDENTIAL", content="", opts=None, **kwargs)` | SimpleUI watermark overlay (`alias: add_watermark`) |
 
 ---
 
@@ -230,6 +242,7 @@ win.add_pin_code("pin_2fa", digits=6, on_change=lambda w, code: w.set_status(f"P
 | `add_menu_bar` | `add_menu_bar(control_id, menus, on_click=None)` | Docked top menu bar (`menus=[{"label": "File", "items": ["New", "---", "Quit"]}]`) |
 | `add_toolbar` | `add_toolbar(control_id, items, on_click=None)` | Docked top icon/action bar (`alias: add_tool_bar`) |
 | `add_status_bar` | `add_status_bar(text="Ready", control_id="status_bar")` | Docked bottom status bar; update via `win.set_status_bar_text(txt)` or `win.set_status(txt)` |
+| `add_status_dock` | `add_status_dock(items=None, opts=None, **kwargs)` | Pill strip showing status items (`[{"icon": "🟢", "label": "Backend", "value": "Online"}]`) |
 
 ---
 
@@ -237,17 +250,19 @@ win.add_pin_code("pin_2fa", digits=6, on_change=lambda w, code: w.set_status(f"P
 
 | Method | Signature | Description |
 | :--- | :--- | :--- |
-| `add_table` | `add_table(headers_or_id, rows_or_headers, on_select_or_rows=None, on_select=None, opts=None, **kwargs)` | **Dual overload:** sortable data table (`aliases: add_grid_table`, `add_spreadsheet_grid`) |
+| `add_table` | `add_table(headers_or_id, rows_or_headers, on_select_or_rows=None, on_select=None, opts=None, **kwargs)` | **Dual overload:** sortable data table (`aliases: add_grid_table, add_data_table`) |
+| `spreadsheet_grid` | `spreadsheet_grid(columns_or_id, rows_or_columns=None, opts_or_rows=None, opts=None, **kwargs)` | Interactive inline-editable SimpleUI `spreadsheetGrid` (`aliases: add_spreadsheet_grid, editable_table`); supports `(columns, rows)` or `(control_id, columns, rows)` |
 | `add_tree_view` | `add_tree_view(nodes, on_select=None, opts=None, **kwargs)` | Collapsible hierarchical tree |
+| `add_tree_node` | `add_tree_node(label, children=None, opts=None, **kwargs)` | Single expandable tree node (`<details>`) with child items |
 | `add_property_grid` | `add_property_grid(control_id, properties, opts=None, **kwargs)` | Key/value inspector table |
+| `add_key_value_card` | `add_key_value_card(control_id, title, keys, values, opts=None, **kwargs)` | Titled key/value card built from parallel `keys` and `values` lists |
 | `add_json_tree` | `add_json_tree(data, opts=None, **kwargs)` | Formatted collapsible JSON inspector |
 | `add_kanban_board` | `add_kanban_board(columns, on_click=None, opts=None, **kwargs)` | Multi-column Kanban cards (`columns=[{"title": "Todo", "cards": [...]}]`) |
 
-**Live Table & ListBox Helpers on `SimpleWindow`:**
+**Live Table, Grid & ListBox Helpers on `SimpleWindow`:**
 
-- `win.set_table_rows(control_id, rows)` — Replaces all rows and pushes a live DOM update.
-- `win.append_table_row(control_id, row)` — Appends one row and pushes a live DOM update.
-- `win.get_selected_rows(control_id)` — Returns currently selected table row(s).
+- `win.set_table_rows(control_id, rows)` / `win.append_table_row(control_id, row)` / `win.get_selected_rows(control_id)` — Live table mutations and selection.
+- `win.grid_add_row(control_id, row)` / `win.grid_delete_row(control_id, index)` — Live row mutations for both `spreadsheet_grid` and standard tables.
 - `win.add_list_item(control_id, item)`, `win.get_list_selected_text(control_id)`, `win.remove_selected_list_item(control_id)`, `win.clear_list_items(control_id)` — Live ListBox mutations.
 
 ---
@@ -262,7 +277,7 @@ win.add_pin_code("pin_2fa", digits=6, on_change=lambda w, code: w.set_status(f"P
 | `add_code_view` | `add_code_view(code, language="python", opts=None, **kwargs)` | Read-only code block (`alias: add_code_snippet`) |
 | `add_code_editor` | `add_code_editor(code, language="python", width=None, height=180, opts=None, **kwargs)` | Editable monospace code textarea |
 | `add_code_studio` | `add_code_studio(title, code, language="python", opts=None, **kwargs)` | Titled code viewer + panel |
-| `add_diff_view` | `add_diff_view(original, modified, opts=None, **kwargs)` | Side-by-side / inline text diff |
+| `add_diff_view` | `add_diff_view(original, modified, opts=None, **kwargs)` | Side-by-side / inline text diff (`wrapper: add_diff_editor`) |
 | `add_markdown_view` | `add_markdown_view(control_id, markdown_text="", opts=None, **kwargs)` | Built-in safe Markdown renderer (headings, bold, code, lists, links) |
 | `add_html_view` | `add_html_view(html_or_id, html_body=None, opts=None, **kwargs)` | **Dual overload:** custom HTML block (`add_html_view("<b>Hi</b>")` OR `add_html_view("hv_id", "<b>Hi</b>")`; live-update via `win.set_html(id, html)`) |
 | `add_image` | `add_image(src, width=160, height=120, opts=None, **kwargs)` | Image from path, URL, or data URI |
@@ -274,7 +289,10 @@ win.add_pin_code("pin_2fa", digits=6, on_change=lambda w, code: w.set_status(f"P
 
 | Method | Signature | Description |
 | :--- | :--- | :--- |
-| `add_chart` | `add_chart(control_id, chart_type="line", height=160, series=None, labels=None, opts=None, **kwargs)` | Pure SVG `"line"` or `"bar"` chart (`alias: add_multi_series_chart`) |
+| `add_chart` | `add_chart(control_id, chart_type="line", height=160, series=None, labels=None, opts=None, **kwargs)` | Pure SVG `"line"` or `"bar"` chart |
+| `multi_series_chart` | `multi_series_chart(series_or_id, opts_or_chart_type=None, height=None, series=None, labels=None, opts=None, **kwargs)` | Interactive SimpleUI `multiSeriesChart` with crosshair & legend (`alias: add_multi_series_chart`) |
+| `add_resource_monitor` | `add_resource_monitor(control_id="sys_res", cpu=38, ram=54, disk=68, opts=None, **kwargs)` | CPU / RAM / Disk utilization progress bars |
+| `add_rating_breakdown` | `add_rating_breakdown(control_id="rating_bd", score=4.5, reviews=120, percentages=None, opts=None, **kwargs)` | Star rating summary with 5★–1★ distribution bars |
 | `add_sparkline` | `add_sparkline(control_id, values, height=34, opts=None, **kwargs)` | Compact inline trend SVG |
 | `add_circular_progress` | `add_circular_progress(control_id, value=0, title="Progress", subtitle="", opts=None, **kwargs)` | Ring progress indicator |
 | `add_donut_chart` | `add_donut_chart(control_id, title, percent=50, subtitle="", opts=None, **kwargs)` | SVG donut ring chart |
@@ -339,10 +357,10 @@ Great for quick dashboards when you don't need to pick an ID manually (remember 
 
 ## 4. Control Lookup & Inspection Helpers on `SimpleWindow`
 
-- `win.find_control(control_id)` -> `dict | None` (raw spec dict)
-- `win.has_control(control_id)` -> `bool`
-- `win.get_control(control_id)` -> `SimpleControlRef | None`
-- `win.get_controls()` -> `list[dict]` (all visual controls)
-- `win.list_controls()` -> `list[str]` (all control IDs, including non-visual)
-- `win.get_form_spec()` -> `dict` (full window + theme + controls JSON spec)
+- `win.find_control(control_id)` / `win.get_control_spec(control_id)` -> `dict | None` (raw spec dict)
+- `win.has_control(control_id)` / `win.require_control(control_id)`
+- `win.get_control(control_id)` / `win.get_ref(control_id)` / `win.control(control_id)` / `win.ref(control_id)` -> `SimpleControlRef`
+- `win.add(spec_or_type, **kwargs)` — Register a control from a raw spec dict or `control_type` string
+- `win.get_controls()`, `win.get_non_visual_controls()`, `win.list_controls()`, `win.get_control_kind(control_id)`
+- `win.get_form_spec()` / `win.build_form_spec()` -> `dict` (full window + theme + controls JSON spec)
 - `win.set_control_width(width, control_id)` / `win.set_control_height(height, control_id)`

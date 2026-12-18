@@ -64,3 +64,33 @@ def render_ui_component(comp_type: str, cfg: dict[str, Any] | None = None) -> st
         .replace(">", "&gt;")
     )
     return f'<div data-sgu="{safe_type}" data-cfg="{escaped}"></div>'
+
+
+UI_CLIENT_HTML: str = get_ui_client_html()
+UI_DEFAULT_SIZES: dict[str, list[int]] = get_ui_default_sizes()
+
+_AI_DEV_KEYS = (
+    "chatThread",
+    "promptComposer",
+    "logViewer",
+    "queryBuilder",
+    "nodeGraph",
+    "cronBuilder",
+    "hexViewer",
+)
+_GRID_VIZ_KEYS = (
+    "spreadsheetGrid",
+    "multiSeriesChart",
+    "ganttTimeline",
+    "qrCode",
+    "unitInput",
+    "imageCropper",
+    "micRecorder",
+)
+
+PACK_AI_DEV_SIZES: dict[str, list[int]] = {
+    k: list(UI_DEFAULT_SIZES[k]) for k in _AI_DEV_KEYS if k in UI_DEFAULT_SIZES
+}
+PACK_GRID_VIZ_SIZES: dict[str, list[int]] = {
+    k: list(UI_DEFAULT_SIZES[k]) for k in _GRID_VIZ_KEYS if k in UI_DEFAULT_SIZES
+}

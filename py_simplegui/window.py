@@ -1015,7 +1015,6 @@ class SimpleWindow(_SimpleWindowParityMixin):
         return ref
 
     add_grid_table = add_table
-    add_spreadsheet_grid = add_table
 
     def add_tree_view(self, nodes: list[Any], on_select: Callable[..., Any] | None = None, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
         ref = self._register_control(self._merge_opts({"control_type": "tree_view", "nodes": list(nodes)}, opts, kwargs))
@@ -1073,8 +1072,6 @@ class SimpleWindow(_SimpleWindowParityMixin):
 
     def add_chart(self, control_id: str, chart_type: str = "line", height: int = 160, series: list[dict[str, Any]] | None = None, labels: list[str] | None = None, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
         return self._register_control(self._merge_opts({"control_type": "chart", "id": control_id, "chart_type": chart_type, "height": height, "series": series, "labels": labels}, opts, kwargs))
-
-    add_multi_series_chart = add_chart
 
     def add_sparkline(self, control_id: str, values: list[float], height: int = 34, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
         return self._register_control(self._merge_opts({"control_type": "sparkline", "id": control_id, "values": list(values), "height": height}, opts, kwargs))
