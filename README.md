@@ -23,10 +23,39 @@
 
 ## 📦 Installation
 
-Requires Python 3.10+ and `pywebview>=5.0` (or run any app in browser mode with `SIMPLEGUI_BACKEND=browser`):
+Requires **Python 3.10+** and **`pywebview>=5.0`** for native desktop windows. If `pywebview` is not installed in your Python environment, `win.run()` automatically falls back to local browser-hosted HTTP/SSE mode (you can also force browser mode with `SIMPLEGUI_BACKEND=browser`).
+
+### 1. Install `py_simplegui` (includes `pywebview`)
 
 ```bash
 python3 -m pip install -e .
+```
+
+### 2. Install `pywebview` Directly (for Native Desktop Windows)
+
+If you run demos directly without installing the package, or if your active `python3` reports `No module named 'webview'`, install `pywebview` into that same interpreter:
+
+```bash
+python3 -m pip install "pywebview>=5.0"
+```
+
+- **macOS (Homebrew / externally-managed Python):** use a virtual environment so `pip` installs cleanly:
+  ```bash
+  python3 -m venv .venv
+  source .venv/bin/activate
+  python3 -m pip install -e .
+  ```
+- **Linux (Ubuntu/Debian):** install GTK/WebKitGTK bindings alongside `pywebview`:
+  ```bash
+  sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1
+  python3 -m pip install "pywebview>=5.0"
+  ```
+- **Windows:** `pywebview` uses the built-in Microsoft Edge WebView2 runtime (`python3 -m pip install "pywebview>=5.0"`).
+
+Verify `pywebview` is available in your active interpreter:
+
+```bash
+python3 -c "import webview; print(webview.__version__)"
 ```
 
 ## 🚀 5-Minute Quick Start
