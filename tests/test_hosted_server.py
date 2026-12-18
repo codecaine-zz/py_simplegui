@@ -106,3 +106,24 @@ def test_hosted_server_html_rpc_and_sse() -> None:
             assert err.code == 401
     finally:
         server.stop()
+
+
+def test_show_falls_back_to_browser_when_pywebview_missing(monkeypatch) -> None:
+    import builtins
+
+    win = create_window("Fallback Test", 640, 400, auto_save_state=False)
+    called: list[tuple[bool, bool]] = []
+    monkeypatch.setattr(win, "serve", lambda *, open_browser=False, block=True, **_kw: called.append((open_browser, block)))
+
+    real_import = builtins.__import__
+
+    def _fake_import(name: str, *args, **kwargs):
+        if name == "webview":
+            raise ModuleNotFoundError("No module named 'webview'")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _fake_import)
+    monkeypatch.delenv("SIMPLEGUI_BACKEND", raising=False)
+
+    win.show()
+    assert called == [(True, True)]

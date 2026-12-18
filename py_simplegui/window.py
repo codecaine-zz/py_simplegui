@@ -2097,15 +2097,28 @@ class SimpleWindow(_SimpleWindowParityMixin):
 
     def show(self) -> None:
         import os
+        import sys
 
-        if os.environ.get("SIMPLEGUI_BACKEND", "").strip().lower() == "browser":
+        backend = os.environ.get("SIMPLEGUI_BACKEND", "").strip().lower()
+        if backend == "browser":
+            self.serve(open_browser=True, block=True)
+            return
+
+        try:
+            import webview  # type: ignore
+        except ImportError:
+            if backend == "webview":
+                raise
+            print(
+                "[py_simplegui] 'pywebview' is not installed in this Python environment; "
+                "falling back to local browser-hosted mode (install with `pip install pywebview` for native desktop windows).",
+                file=sys.stderr,
+            )
             self.serve(open_browser=True, block=True)
             return
 
         if self.auto_save_state:
             self.restore_app_form_state()
-
-        import webview  # type: ignore
 
         theme = get_theme(self.theme)
         bg = self.background_color or theme.get("background_color", "#161618")
