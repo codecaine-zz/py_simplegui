@@ -1,0 +1,1118 @@
+/* Built-In Ollama AI Assistant & Full Capability Router UI — Harmonized Across All File Manager Themes */
+
+.ollama-suite {
+  --ollama-bg: var(--bg, #141820);
+  --ollama-panel: var(--panel, #1c222d);
+  --ollama-elevated: var(
+    --surface-elevated,
+    color-mix(in oklab, var(--panel, #1c222d) 92%, var(--text, #f8fafc))
+  );
+  --ollama-sunken: var(
+    --surface-sunken,
+    color-mix(in oklab, var(--bg, #141820) 88%, #000000)
+  );
+  --ollama-code-surface: var(--fm-code-bg, var(--ollama-sunken));
+  --ollama-code-gutter: var(--fm-code-gutter-bg, var(--ollama-panel));
+  --ollama-text: var(--text, #f8fafc);
+  --ollama-muted: var(--muted, #bcc6d4);
+  --ollama-border: var(--border, #384252);
+  --ollama-border-subtle: var(
+    --border-subtle,
+    color-mix(in oklab, var(--ollama-border) 65%, var(--ollama-panel))
+  );
+  --ollama-border-strong: var(
+    --border-strong,
+    color-mix(in oklab, var(--ollama-border) 72%, var(--ollama-text))
+  );
+  --ollama-accent: var(--accent, #0b5cd5);
+  --ollama-accent-vivid: var(--accent-p3, var(--ollama-accent));
+  --ollama-accent-text: var(--accent-text, #ffffff);
+  --ollama-accent-soft: var(
+    --accent-soft,
+    color-mix(in oklab, var(--ollama-accent) 16%, var(--ollama-panel))
+  );
+  --ollama-selected: var(
+    --selected,
+    color-mix(in oklab, var(--ollama-accent) 28%, var(--ollama-bg))
+  );
+  --ollama-selected-text: var(--selected-text, var(--ollama-text));
+  --ollama-hover: var(
+    --hover,
+    color-mix(in oklab, var(--ollama-panel) 88%, var(--ollama-text))
+  );
+  --ollama-focus: var(--focus-ring, var(--ollama-accent));
+  --ollama-good-text: var(--good, #166534);
+  --ollama-good-bg: color-mix(
+    in oklab,
+    var(--ollama-good-text) 14%,
+    var(--ollama-panel)
+  );
+  --ollama-good-border: color-mix(
+    in oklab,
+    var(--ollama-good-text) 42%,
+    var(--ollama-border)
+  );
+  --ollama-info-text: var(--ollama-accent);
+  --ollama-info-bg: var(--ollama-accent-soft);
+  --ollama-info-border: color-mix(
+    in oklab,
+    var(--ollama-accent) 44%,
+    var(--ollama-border)
+  );
+  --ollama-warn-text: var(--warn-text, #5c3d00);
+  --ollama-warn-bg: var(--warn-bg, #fff4d6);
+  --ollama-warn-border: color-mix(
+    in oklab,
+    var(--ollama-warn-text) 42%,
+    var(--ollama-border)
+  );
+  --ollama-danger: var(--danger, #b42318);
+  --ollama-danger-bg: var(--danger-bg, #fde8e6);
+  --ollama-danger-text: var(--danger-text, #7a1710);
+  --ollama-danger-border: color-mix(
+    in oklab,
+    var(--ollama-danger) 48%,
+    var(--ollama-border)
+  );
+  --ollama-cloud-bg: color-mix(
+    in oklab,
+    var(--ollama-selected) 68%,
+    var(--ollama-panel)
+  );
+  --ollama-cloud-text: var(--ollama-selected-text);
+  --ollama-cloud-border: color-mix(
+    in oklab,
+    var(--ollama-accent) 45%,
+    var(--ollama-border)
+  );
+
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1 0 auto;
+  min-height: min-content;
+  padding: 12px 14px 28px;
+  color: var(--ollama-text);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--scrollbar-thumb, var(--ollama-border-strong))
+    var(--ollama-sunken);
+  scrollbar-width: thin;
+  accent-color: var(--ollama-accent);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.ollama-suite > *,
+.ollama-card > *,
+.ollama-output-console > * {
+  flex-shrink: 0;
+}
+
+.ollama-suite ::selection {
+  background-color: var(--ollama-selected);
+  color: var(--ollama-selected-text);
+}
+
+.ollama-close-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ollama-muted);
+}
+
+.ollama-hero-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 14px;
+  border-radius: var(--fx-radius-md, 10px);
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--ollama-accent-soft) 72%, var(--ollama-panel)),
+    color-mix(in oklab, var(--ollama-good-bg) 62%, var(--ollama-panel)),
+    var(--ollama-elevated)
+  );
+  border: 1px solid
+    color-mix(in oklab, var(--ollama-accent) 38%, var(--ollama-border));
+  box-shadow: 0 2px 10px
+    color-mix(in oklab, var(--ollama-accent) 8%, transparent);
+}
+
+.ollama-hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ollama-hero-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ollama-hero-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--ollama-text);
+}
+
+.ollama-hero-sub {
+  font-size: 11.5px;
+  color: var(--ollama-muted);
+}
+
+.ollama-hw-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.ollama-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--ollama-sunken);
+  border: 1px solid var(--ollama-border);
+  color: var(--ollama-text);
+}
+
+.ollama-pill.is-mlx {
+  background: var(--ollama-good-bg);
+  border-color: var(--ollama-good-border);
+  color: var(--ollama-good-text);
+}
+
+.ollama-pill.is-ram {
+  background: var(--ollama-info-bg);
+  border-color: var(--ollama-info-border);
+  color: var(--ollama-info-text);
+}
+
+.ollama-pill.is-warn {
+  background: var(--ollama-warn-bg);
+  border-color: var(--ollama-warn-border);
+  color: var(--ollama-warn-text);
+}
+
+.ollama-pill.is-cloud {
+  background: var(--ollama-cloud-bg);
+  border-color: var(--ollama-cloud-border);
+  color: var(--ollama-cloud-text);
+}
+
+.ollama-mode-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ollama-border);
+}
+
+.ollama-mode-btn {
+  padding: 6px 11px;
+  border-radius: var(--fx-radius-sm, 7px);
+  border: 1px solid var(--ollama-border);
+  background: var(--ollama-panel);
+  color: var(--ollama-muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease;
+}
+
+.ollama-mode-btn:hover {
+  background: var(--ollama-hover);
+  border-color: color-mix(
+    in oklab,
+    var(--ollama-accent) 55%,
+    var(--ollama-border)
+  );
+  color: var(--ollama-text);
+}
+
+.ollama-mode-btn.is-active {
+  background: var(--ollama-selected);
+  border-color: var(--ollama-accent);
+  color: var(--ollama-selected-text);
+  box-shadow: inset 0 0 0 1px
+    color-mix(in oklab, var(--ollama-accent) 32%, transparent);
+}
+
+.ollama-context-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 11px;
+  border-radius: var(--fx-radius-sm, 8px);
+  background: var(--ollama-sunken);
+  border: 1px solid var(--ollama-border-subtle);
+  color: var(--ollama-text);
+  font-size: 11.5px;
+}
+
+.ollama-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.ollama-file-chip {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--ollama-info-bg);
+  border: 1px solid var(--ollama-info-border);
+  color: var(--ollama-info-text);
+  font-family: var(
+    --font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ollama-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--fx-radius-md, 9px);
+  background: var(--ollama-panel);
+  border: 1px solid var(--ollama-border);
+  color: var(--ollama-text);
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.ollama-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ollama-text);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ollama-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ollama-row > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ollama-input,
+.ollama-select,
+.ollama-textarea {
+  background: var(--ollama-bg);
+  border: 1px solid var(--ollama-border-strong);
+  border-radius: var(--fx-radius-sm, 7px);
+  color: var(--ollama-text);
+  padding: 6px 9px;
+  font-size: 12px;
+  font-family: inherit;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+.ollama-input::placeholder,
+.ollama-textarea::placeholder {
+  color: var(--ollama-muted);
+  opacity: 0.85;
+}
+
+.ollama-row > .ollama-input {
+  flex: 1 1 240px;
+  min-width: 200px;
+}
+
+.ollama-textarea {
+  field-sizing: content;
+  width: 100%;
+  height: auto;
+  min-block-size: 3.5lh;
+  max-block-size: 12lh;
+  resize: vertical;
+  line-height: 1.5;
+  scrollbar-color: var(--scrollbar-thumb, var(--ollama-border-strong))
+    var(--ollama-sunken);
+  scrollbar-width: thin;
+}
+
+.ollama-input:focus-visible,
+.ollama-select:focus-visible,
+.ollama-textarea:focus-visible {
+  outline: 2px solid var(--ollama-focus);
+  outline-offset: 1px;
+  border-color: var(--ollama-accent);
+}
+
+.ollama-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: var(--fx-radius-sm, 7px);
+  border: 1px solid var(--ollama-border-strong);
+  background: var(--ollama-elevated);
+  color: var(--ollama-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease,
+    box-shadow 0.14s ease,
+    filter 0.14s ease;
+}
+
+.ollama-btn:hover:not(:disabled) {
+  background: var(--ollama-hover);
+  border-color: var(--ollama-accent);
+  color: var(--ollama-text);
+}
+
+.ollama-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.ollama-btn.is-primary {
+  background: var(--ollama-accent-vivid);
+  border-color: color-mix(
+    in oklab,
+    var(--ollama-accent) 82%,
+    var(--ollama-text)
+  );
+  color: var(--ollama-accent-text);
+  box-shadow: 0 2px 10px
+    color-mix(in oklab, var(--ollama-accent) 24%, transparent);
+}
+
+.ollama-btn.is-primary:hover:not(:disabled) {
+  background: color-mix(
+    in oklab,
+    var(--ollama-accent-vivid) 90%,
+    var(--ollama-text)
+  );
+  border-color: var(--ollama-accent);
+  color: var(--ollama-accent-text);
+  box-shadow: 0 4px 14px
+    color-mix(in oklab, var(--ollama-accent) 34%, transparent);
+}
+
+.ollama-btn.is-danger {
+  background: var(--ollama-danger-bg);
+  border-color: var(--ollama-danger-border);
+  color: var(--ollama-danger-text);
+}
+
+.ollama-btn.is-danger:hover:not(:disabled) {
+  background: color-mix(
+    in oklab,
+    var(--ollama-danger) 20%,
+    var(--ollama-danger-bg)
+  );
+  border-color: var(--ollama-danger);
+  color: var(--ollama-danger-text);
+}
+
+.ollama-btn.is-mini {
+  padding: 4px 9px;
+  font-size: 11px;
+  border-radius: calc(var(--fx-radius-sm, 7px) * 0.85);
+}
+
+.ollama-btn.is-copied {
+  background: var(--ollama-good-bg);
+  border-color: var(--ollama-good-text);
+  color: var(--ollama-good-text);
+}
+
+.ollama-quick-prompts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ollama-quick-chip {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--ollama-elevated);
+  border: 1px solid var(--ollama-border);
+  color: var(--ollama-muted);
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
+}
+
+.ollama-quick-chip:hover {
+  border-color: var(--ollama-accent);
+  background: var(--ollama-accent-soft);
+  color: var(--ollama-text);
+}
+
+/* Top-Tier Studio Output Console (Copy, Clear, Read Aloud, Save, Scroll & Code Blocks) */
+.ollama-output-console {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  border-radius: var(--fx-radius-md, 10px);
+  background: var(--ollama-code-surface);
+  border: 1px solid
+    color-mix(in oklab, var(--ollama-accent) 36%, var(--ollama-border));
+  box-shadow: var(--shadow, 0 6px 20px rgba(0, 0, 0, 0.24));
+  color: var(--ollama-text);
+  overflow: visible;
+}
+
+.ollama-output-header {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--fx-radius-md, 10px) var(--fx-radius-md, 10px) 0 0;
+  background: linear-gradient(
+    90deg,
+    var(--ollama-panel),
+    color-mix(in oklab, var(--ollama-accent-soft) 58%, var(--ollama-panel))
+  );
+  border-bottom: 1px solid var(--ollama-border);
+}
+
+.ollama-output-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.ollama-output-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ollama-text);
+  letter-spacing: 0.01em;
+}
+
+.ollama-output-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ollama-output-box {
+  display: block;
+  flex-shrink: 0;
+  padding: 14px 16px;
+  background: var(--ollama-code-surface);
+  color: var(--ollama-text);
+  border-radius: 0 0 var(--fx-radius-md, 10px) var(--fx-radius-md, 10px);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  font-family: var(
+    --font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
+  font-size: 12.5px;
+  line-height: 1.62;
+  min-block-size: 220px;
+  max-block-size: min(620px, 68vh);
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--scrollbar-thumb, var(--ollama-border-strong))
+    var(--ollama-sunken);
+  scrollbar-width: thin;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+  tab-size: 2;
+}
+
+.ollama-output-box:focus-visible,
+.ollama-thinking-box:focus-visible {
+  outline: 2px solid var(--ollama-focus);
+  outline-offset: -2px;
+}
+
+.ollama-output-console.is-expanded .ollama-output-box {
+  min-block-size: calc(100vh - 180px);
+  max-block-size: none;
+  flex: 1 1 auto;
+}
+
+.ollama-output-console.is-expanded .ollama-thinking-box {
+  max-block-size: 46vh;
+}
+
+.ollama-output-console.is-expanded .ollama-code-pre,
+.ollama-output-console.is-fullscreen .ollama-code-pre {
+  max-block-size: none;
+}
+
+.ollama-output-console.is-fullscreen {
+  position: fixed;
+  inset: 10px;
+  z-index: 2200;
+  display: flex;
+  flex-direction: column;
+  background: var(--ollama-panel);
+  border: 2px solid var(--ollama-accent);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.ollama-output-console.is-fullscreen .ollama-output-box,
+.ollama-output-console.is-fullscreen .bionic-md-viewer {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  max-block-size: none;
+}
+
+/* Collapse bulky banners & prompt chrome when Output Console is expanded so LLM output fills the viewport */
+.ollama-suite.is-output-expanded .ollama-hero-banner,
+.ollama-suite.is-output-expanded .ollama-autoinstall-card,
+.ollama-suite.is-output-expanded .ollama-context-strip,
+.ollama-suite.is-output-expanded .ollama-model-capabilities-card,
+.ollama-suite.is-output-expanded .bionic-model-capabilities-card,
+.ollama-suite.is-output-expanded .ollama-quick-prompts,
+.ollama-suite.is-output-expanded .ollama-thinking-control-bar,
+.ollama-suite.is-output-expanded .bionic-thinking-control-bar,
+.ollama-suite.is-output-expanded .ollama-advanced-sampling-panel,
+.ollama-suite.is-output-expanded .bionic-advanced-sampling-panel,
+.ollama-suite.is-output-expanded .ollama-assistant-options-row,
+.ollama-suite.is-output-expanded .ollama-textarea {
+  display: none !important;
+}
+
+/* Compact Controls mode: hides banners & quick chips while keeping textarea + buttons + output console */
+.ollama-suite.is-compact-controls .ollama-hero-banner,
+.ollama-suite.is-compact-controls .ollama-autoinstall-card,
+.ollama-suite.is-compact-controls .ollama-model-capabilities-card,
+.ollama-suite.is-compact-controls .bionic-model-capabilities-card,
+.ollama-suite.is-compact-controls .ollama-quick-prompts {
+  display: none !important;
+}
+
+.ollama-model-capabilities-card,
+.bionic-model-capabilities-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ollama-border);
+  background: var(--ollama-elevated);
+  color: var(--ollama-text);
+  margin: 4px 0;
+}
+
+.ollama-model-use-cases {
+  font-size: 11.5px;
+  color: var(--ollama-muted);
+  line-height: 1.45;
+}
+
+.ollama-thinking-control-bar,
+.bionic-thinking-control-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ollama-border);
+  background: var(--ollama-elevated);
+  color: var(--ollama-text);
+  margin: 4px 0;
+}
+
+.ollama-advanced-sampling-panel,
+.bionic-advanced-sampling-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ollama-border);
+  background: var(--ollama-elevated);
+  color: var(--ollama-text);
+  margin: 4px 0;
+}
+
+.ollama-prose-segment + .ollama-code-block,
+.ollama-code-block + .ollama-prose-segment,
+.ollama-code-block + .ollama-code-block,
+.ollama-prose-segment + .ollama-prose-segment {
+  margin-top: 10px;
+}
+
+.ollama-output-text,
+.ollama-prose-segment {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  color: var(--ollama-text);
+}
+
+.ollama-output-empty {
+  padding: 14px;
+  color: var(--ollama-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+  background: var(--ollama-sunken);
+  border-radius: 0 0 var(--fx-radius-md, 10px) var(--fx-radius-md, 10px);
+}
+
+.ollama-code-block {
+  border-radius: var(--fx-radius-sm, 8px);
+  border: 1px solid
+    color-mix(in oklab, var(--ollama-accent) 32%, var(--ollama-border));
+  background: var(--ollama-bg);
+  overflow: hidden;
+}
+
+.ollama-code-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  background: var(--ollama-code-gutter);
+  border-bottom: 1px solid var(--ollama-border);
+}
+
+.ollama-code-lang {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--fm-syntax-keyword, var(--ollama-accent));
+}
+
+.ollama-code-pre {
+  margin: 0;
+  padding: 10px 12px;
+  max-block-size: 360px;
+  overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--scrollbar-thumb, var(--ollama-border-strong))
+    var(--ollama-sunken);
+  scrollbar-width: thin;
+  font-family: var(
+    --font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ollama-text);
+  background: var(--ollama-bg);
+}
+
+.ollama-thinking-details {
+  flex-shrink: 0;
+  border-bottom: 1px dashed
+    color-mix(in oklab, var(--ollama-accent) 44%, var(--ollama-border));
+  background: color-mix(
+    in oklab,
+    var(--ollama-accent-soft) 48%,
+    var(--ollama-sunken)
+  );
+}
+
+.ollama-thinking-summary {
+  padding: 7px 12px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ollama-accent);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ollama-thinking-box {
+  display: block;
+  flex-shrink: 0;
+  padding: 10px 14px 12px;
+  color: var(--ollama-text);
+  font-family: var(
+    --font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-block-size: 84px;
+  max-block-size: min(170px, 22vh);
+  overflow-y: auto;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-color: var(--scrollbar-thumb, var(--ollama-border-strong))
+    var(--ollama-sunken);
+  scrollbar-width: thin;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+/* Legacy fallback for older WebKit/Blink browsers without standard scrollbar-color */
+@supports not (scrollbar-color: auto) {
+  .ollama-suite::-webkit-scrollbar,
+  .ollama-output-box::-webkit-scrollbar,
+  .ollama-thinking-box::-webkit-scrollbar,
+  .ollama-code-pre::-webkit-scrollbar,
+  .ollama-step-log::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .ollama-suite::-webkit-scrollbar-track,
+  .ollama-output-box::-webkit-scrollbar-track,
+  .ollama-thinking-box::-webkit-scrollbar-track,
+  .ollama-code-pre::-webkit-scrollbar-track,
+  .ollama-step-log::-webkit-scrollbar-track {
+    background: var(--ollama-sunken);
+    border-radius: 6px;
+  }
+
+  .ollama-suite::-webkit-scrollbar-thumb,
+  .ollama-output-box::-webkit-scrollbar-thumb,
+  .ollama-thinking-box::-webkit-scrollbar-thumb,
+  .ollama-code-pre::-webkit-scrollbar-thumb,
+  .ollama-step-log::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb, var(--ollama-border-strong));
+    border-radius: 6px;
+    border: 2px solid var(--ollama-sunken);
+  }
+
+  .ollama-suite::-webkit-scrollbar-thumb:hover,
+  .ollama-output-box::-webkit-scrollbar-thumb:hover,
+  .ollama-thinking-box::-webkit-scrollbar-thumb:hover,
+  .ollama-code-pre::-webkit-scrollbar-thumb:hover,
+  .ollama-step-log::-webkit-scrollbar-thumb:hover {
+    background: var(--ollama-accent);
+  }
+}
+
+.ollama-audio-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--ollama-good-bg);
+  border-top: 1px solid var(--ollama-good-border);
+}
+
+.ollama-refusal-banner {
+  padding: 10px 12px;
+  border-radius: var(--fx-radius-sm, 8px);
+  background: var(--ollama-danger-bg);
+  border: 1px solid var(--ollama-danger-border);
+  color: var(--ollama-danger-text);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ollama-confirm-card {
+  padding: 10px 12px;
+  border-radius: var(--fx-radius-sm, 8px);
+  background: var(--ollama-warn-bg);
+  border: 1px solid var(--ollama-warn-border);
+  color: var(--ollama-warn-text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ollama-model-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+  gap: 9px;
+}
+
+.ollama-model-card {
+  padding: 10px;
+  border-radius: var(--fx-radius-sm, 8px);
+  background: var(--ollama-elevated);
+  border: 1px solid var(--ollama-border);
+  color: var(--ollama-text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ollama-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.ollama-cap-badge {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: var(--ollama-info-bg);
+  color: var(--ollama-info-text);
+  border: 1px solid var(--ollama-info-border);
+}
+
+.ollama-cap-badge.badge-mlx {
+  background: var(--ollama-good-bg);
+  color: var(--ollama-good-text);
+  border-color: var(--ollama-good-border);
+}
+
+.ollama-cap-badge.badge-decision {
+  background: var(--ollama-warn-bg);
+  color: var(--ollama-warn-text);
+  border-color: var(--ollama-warn-border);
+}
+
+.ollama-cap-badge.badge-speech {
+  background: var(--ollama-cloud-bg);
+  color: var(--ollama-cloud-text);
+  border-color: var(--ollama-cloud-border);
+}
+
+.ollama-cap-badge.badge-vision {
+  background: color-mix(
+    in oklab,
+    var(--ollama-accent) 18%,
+    var(--ollama-elevated)
+  );
+  color: var(--ollama-accent);
+  border-color: color-mix(
+    in oklab,
+    var(--ollama-accent) 48%,
+    var(--ollama-border)
+  );
+}
+
+.ollama-meter-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ollama-sunken);
+  border: 1px solid var(--ollama-border-subtle);
+  overflow: hidden;
+}
+
+.ollama-meter-fill {
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    var(--ollama-good-text),
+    var(--ollama-accent-vivid)
+  );
+}
+
+/* Live Status Symbol, Spinner & Progress Bar for Long Installs / Model Downloads */
+@keyframes ollama-spin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ollama-pulse-glow {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0
+      color-mix(in oklab, var(--ollama-good-text) 62%, transparent);
+  }
+  50% {
+    opacity: 0.72;
+    box-shadow: 0 0 0 6px transparent;
+  }
+}
+
+@keyframes ollama-progress-stripes {
+  0% {
+    background-position: 0 0;
+  }
+  100% {
+    background-position: 32px 0;
+  }
+}
+
+.ollama-spinner {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  border: 2.5px solid
+    color-mix(in oklab, var(--ollama-accent) 28%, var(--ollama-border));
+  border-top-color: var(--ollama-good-text);
+  border-right-color: var(--ollama-accent-vivid);
+  border-radius: 50%;
+  animation: ollama-spin 0.75s linear infinite;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.ollama-status-pulse {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--ollama-good-text);
+  animation: ollama-pulse-glow 1.4s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+.ollama-live-progress-banner {
+  padding: 12px 14px;
+  border-radius: var(--fx-radius-md, 10px);
+  background: linear-gradient(
+    135deg,
+    var(--ollama-good-bg),
+    var(--ollama-info-bg)
+  );
+  border: 1px solid var(--ollama-good-border);
+  color: var(--ollama-text);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ollama-progress-track {
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--ollama-sunken);
+  border: 1px solid var(--ollama-info-border);
+  overflow: hidden;
+}
+
+.ollama-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--ollama-good-text) 0%,
+    var(--ollama-accent-vivid) 50%,
+    var(--ollama-good-text) 100%
+  );
+  background-size: 32px 100%;
+  animation: ollama-progress-stripes 0.9s linear infinite;
+  transition: width 0.25s ease;
+}
+
+.ollama-autoinstall-card {
+  padding: 12px 14px;
+  border-radius: var(--fx-radius-md, 10px);
+  background: linear-gradient(
+    135deg,
+    color-mix(in oklab, var(--ollama-accent-soft) 68%, var(--ollama-panel)),
+    var(--ollama-elevated)
+  );
+  border: 1px solid
+    color-mix(in oklab, var(--ollama-accent) 42%, var(--ollama-border));
+  color: var(--ollama-text);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ollama-step-log {
+  font-family: var(
+    --font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace
+  );
+  font-size: 11px;
+  color: var(--ollama-muted);
+  background: var(--ollama-code-surface);
+  border: 1px solid var(--ollama-border);
+  border-radius: 6px;
+  padding: 6px 9px;
+  max-height: 92px;
+  overflow-y: auto;
+  scrollbar-color: var(--scrollbar-thumb, var(--ollama-border-strong))
+    var(--ollama-sunken);
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ollama-mode-btn,
+  .ollama-btn,
+  .ollama-quick-chip,
+  .ollama-progress-fill {
+    transition: none;
+  }
+  .ollama-status-pulse,
+  .ollama-progress-fill,
+  .ollama-spinner {
+    animation: none;
+  }
+}

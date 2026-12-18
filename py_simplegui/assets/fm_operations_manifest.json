@@ -1,0 +1,2215 @@
+{
+  "appId": "file_manager_studio",
+  "appName": "Codecaine File Manager",
+  "appVersion": "1.3.0",
+  "operations": [
+    "about/check-update",
+    "about/info",
+    "about/open",
+    "about/update-install",
+    "actions/catalog",
+    "actions/delete",
+    "actions/export",
+    "actions/import",
+    "actions/list",
+    "actions/preflight",
+    "actions/run",
+    "actions/run/cancel",
+    "actions/run/get",
+    "actions/save",
+    "bionic/chat",
+    "bionic/embed",
+    "bionic/get",
+    "bionic/guard",
+    "bionic/hardware",
+    "bionic/lifecycle",
+    "bionic/load",
+    "bionic/models",
+    "bionic/projects",
+    "bionic/ps",
+    "bionic/route",
+    "bionic/semanticSearch",
+    "bionic/server",
+    "bionic/shutdown",
+    "bionic/skill/create",
+    "bionic/skill/read",
+    "bionic/skills",
+    "bionic/speech",
+    "bionic/status",
+    "bionic/synthesize",
+    "bionic/tool/confirm",
+    "bionic/transcribe",
+    "bionic/ttsConfig",
+    "bionic/unload",
+    "bionic/voices",
+    "bulkrename",
+    "check/files",
+    "check/one",
+    "checksum/generate",
+    "checksum/verify",
+    "clip/image",
+    "clip/pasteImageAsFile",
+    "clip/text",
+    "cliutils/ensure",
+    "cliutils/list",
+    "cliutils/run",
+    "code/chunk",
+    "code/files",
+    "code/format",
+    "code/formatter",
+    "code/git",
+    "code/presets/default",
+    "code/presets/delete",
+    "code/presets/export",
+    "code/presets/import",
+    "code/presets/list",
+    "code/presets/move",
+    "code/presets/ran",
+    "code/presets/reorder",
+    "code/presets/save",
+    "code/prettify",
+    "code/read",
+    "code/root",
+    "code/save",
+    "code/saveas",
+    "code/search",
+    "code/session",
+    "code/stat",
+    "compare/entries",
+    "compare/plan",
+    "compare/start",
+    "conflicts",
+    "copy",
+    "copytext",
+    "crypto/color",
+    "crypto/decrypt",
+    "crypto/encode",
+    "crypto/encrypt",
+    "crypto/entropy",
+    "crypto/filehash",
+    "crypto/generate",
+    "crypto/hash",
+    "crypto/info",
+    "crypto/jwt",
+    "crypto/pwcheck",
+    "crypto/pwcost",
+    "crypto/pwhash",
+    "crypto/report",
+    "crypto/savedigests",
+    "crypto/uuid",
+    "crypto/verify",
+    "data/compare",
+    "db/ca/read",
+    "db/clone/inspect",
+    "db/clone/preview",
+    "db/clone/run",
+    "db/detect",
+    "db/detect/dismiss",
+    "db/detect/restore",
+    "db/detect/save",
+    "db/detect/settings",
+    "db/detect/update",
+    "db/effective",
+    "db/engine/save",
+    "db/envfile/import",
+    "db/envfile/preview",
+    "db/import/check",
+    "db/macros/convert",
+    "db/macros/delete",
+    "db/macros/duplicate",
+    "db/macros/export",
+    "db/macros/list",
+    "db/macros/run",
+    "db/macros/save",
+    "db/macros/validate",
+    "db/overview",
+    "db/password/clear",
+    "db/profile/delete",
+    "db/profile/duplicate",
+    "db/profile/favorite",
+    "db/profile/save",
+    "db/sample/catalog",
+    "db/sample/create",
+    "db/shortcuts",
+    "db/sqlite/check",
+    "db/studio/browser",
+    "db/studio/list",
+    "db/studio/logs",
+    "db/studio/restart",
+    "db/studio/start",
+    "db/studio/stop",
+    "db/studio/window",
+    "db/test",
+    "db/url/parse",
+    "delete",
+    "dev/disk/start",
+    "dev/dupes/start",
+    "dev/env",
+    "dev/export",
+    "dev/export/save",
+    "dev/git",
+    "dev/job/cancel",
+    "dev/job/poll",
+    "dev/meta",
+    "dev/project",
+    "dev/semver",
+    "dev/snapshot/delete",
+    "dev/snapshot/diff",
+    "dev/snapshot/list",
+    "dev/snapshot/save",
+    "dev/stats/files",
+    "dev/stats/start",
+    "dev/todo/start",
+    "dl/add",
+    "dl/clear",
+    "dl/list",
+    "dl/pause",
+    "dl/pauseAll",
+    "dl/probe",
+    "dl/remove",
+    "dl/resume",
+    "dl/resumeAll",
+    "dl/reveal",
+    "dl/settings",
+    "editor/info",
+    "editor/open",
+    "entry",
+    "extract",
+    "fileops/history",
+    "fileops/history/clear",
+    "fileops/start",
+    "fileurl/make",
+    "find/archive",
+    "find/cancel",
+    "find/chmod",
+    "find/copy",
+    "find/delete",
+    "find/dupes",
+    "find/exec",
+    "find/export",
+    "find/extstats",
+    "find/grep",
+    "find/hex",
+    "find/inspect",
+    "find/largest",
+    "find/meta",
+    "find/move",
+    "find/renameplan",
+    "find/search",
+    "find/sha256",
+    "find/trash",
+    "find/watch/poll",
+    "find/watch/start",
+    "find/watch/stop",
+    "folder/inventory",
+    "folder/tidy",
+    "foldersizes",
+    "grave/bury",
+    "grave/check",
+    "grave/decompose",
+    "grave/list",
+    "grave/preview",
+    "grave/repair",
+    "grave/restore",
+    "grave/status",
+    "grave/verify",
+    "info/cancel",
+    "info/compare",
+    "info/document",
+    "info/exiftool",
+    "info/file",
+    "info/folder",
+    "info/folderscan",
+    "info/hash",
+    "info/hashkinds",
+    "info/image",
+    "info/many",
+    "info/media",
+    "info/openmap",
+    "info/save",
+    "info/strip",
+    "info/task",
+    "ip/bulk",
+    "ip/formats",
+    "ip/incidr",
+    "ip/interfaces",
+    "ip/loadlist",
+    "ip/lookup",
+    "ip/mask",
+    "ip/myip",
+    "ip/openurl",
+    "ip/save",
+    "ip/split",
+    "ip/subnet",
+    "jobs/cancel",
+    "jobs/clear",
+    "jobs/list",
+    "jobs/retry",
+    "kindle/capture-page",
+    "kindle/session",
+    "kindle/start-capture",
+    "kindle/status",
+    "kindle/stop-capture",
+    "kindle/windows",
+    "link/open",
+    "list",
+    "media/probe",
+    "mkdir",
+    "move",
+    "net/activity",
+    "net/cancel",
+    "net/clear",
+    "net/dns",
+    "net/presets",
+    "net/probe",
+    "net/save",
+    "net/scan",
+    "net/status",
+    "net/tcpping",
+    "net/tls",
+    "newfile",
+    "newsqlite",
+    "ollama/account",
+    "ollama/chat",
+    "ollama/copy",
+    "ollama/create",
+    "ollama/decision",
+    "ollama/delete",
+    "ollama/embed",
+    "ollama/freeRam",
+    "ollama/generate",
+    "ollama/guard",
+    "ollama/hardware",
+    "ollama/install",
+    "ollama/installStatus",
+    "ollama/lifecycle",
+    "ollama/ps",
+    "ollama/pull",
+    "ollama/push",
+    "ollama/route",
+    "ollama/semanticSearch",
+    "ollama/show",
+    "ollama/shutdown",
+    "ollama/speech",
+    "ollama/status",
+    "ollama/tags",
+    "ollama/tool/confirm",
+    "ollama/tool/pending",
+    "ollama/version",
+    "ollama/voices",
+    "ollama/webFetch",
+    "ollama/webSearch",
+    "open",
+    "openwith/list",
+    "openwith/run",
+    "openwith/save",
+    "pastetext",
+    "perms/apply",
+    "perms/cancel",
+    "perms/get",
+    "perms/plan",
+    "perms/progress",
+    "perms/undo",
+    "phonon/audiobook",
+    "phonon/chunk",
+    "phonon/clone-voice",
+    "phonon/custom-voices",
+    "phonon/delete-voice",
+    "phonon/extract",
+    "phonon/install",
+    "phonon/lexicon",
+    "phonon/podcast",
+    "phonon/save",
+    "phonon/savetxt",
+    "phonon/speak",
+    "phonon/status",
+    "phonon/video",
+    "phonon/voice",
+    "places",
+    "plan/apply",
+    "plan/discard",
+    "plan/get",
+    "plan/preview",
+    "plan/undo",
+    "png/copy",
+    "png/save",
+    "preview",
+    "props",
+    "qr/copy-image",
+    "qr/open-url",
+    "qr/save",
+    "recent/add",
+    "recent/clear",
+    "recent/prune",
+    "recent/remove",
+    "relocate",
+    "rename",
+    "reveal",
+    "sd/apply",
+    "sd/copydiff",
+    "sd/count",
+    "sd/diff",
+    "sd/info",
+    "sd/preview",
+    "sd/savediff",
+    "sd/savereport",
+    "sd/undo",
+    "search",
+    "secrets/attach",
+    "secrets/audit",
+    "secrets/benchmark",
+    "secrets/breach",
+    "secrets/change-password",
+    "secrets/check-password",
+    "secrets/copy",
+    "secrets/copy-recovery",
+    "secrets/create",
+    "secrets/delete",
+    "secrets/destroy",
+    "secrets/device",
+    "secrets/duplicate",
+    "secrets/empty-trash",
+    "secrets/export-backup",
+    "secrets/export-csv",
+    "secrets/facets",
+    "secrets/generate",
+    "secrets/get",
+    "secrets/health",
+    "secrets/import",
+    "secrets/import-backup",
+    "secrets/keyfile",
+    "secrets/list",
+    "secrets/lock",
+    "secrets/open-url",
+    "secrets/ping",
+    "secrets/recovery",
+    "secrets/rekey",
+    "secrets/remove-attachment",
+    "secrets/resolve",
+    "secrets/restore",
+    "secrets/reveal",
+    "secrets/save",
+    "secrets/save-attachment",
+    "secrets/save-recovery",
+    "secrets/settings",
+    "secrets/status",
+    "secrets/totp",
+    "secrets/types",
+    "secrets/unlock",
+    "serve/detect",
+    "serve/log",
+    "serve/open",
+    "serve/start",
+    "serve/status",
+    "serve/stop",
+    "serve/stopAll",
+    "settings",
+    "studios/browser",
+    "studios/close",
+    "studios/list",
+    "studios/open",
+    "studios/window",
+    "subdomains/cancel",
+    "subdomains/export",
+    "subdomains/history",
+    "subdomains/history/clear",
+    "subdomains/info",
+    "subdomains/open",
+    "subdomains/report",
+    "subdomains/results",
+    "subdomains/start",
+    "subdomains/status",
+    "sysinfo/diff",
+    "sysinfo/export",
+    "sysinfo/overview",
+    "sysinfo/probe",
+    "sysinfo/save",
+    "sysinfo/section",
+    "tasks/action",
+    "tasks/clean-dev",
+    "tasks/export",
+    "tasks/inspect",
+    "tasks/kill-port",
+    "tasks/list",
+    "tasks/save",
+    "text/compare",
+    "themes/custom/delete",
+    "themes/custom/export",
+    "themes/custom/export-css",
+    "themes/custom/export-pack",
+    "themes/custom/import",
+    "themes/custom/import-pack",
+    "themes/custom/inspect-pack",
+    "themes/custom/read-file",
+    "themes/custom/save",
+    "themes/custom/save-file",
+    "themes/get",
+    "themes/list",
+    "themes/preview",
+    "themes/resolve-hardware",
+    "tools/install",
+    "tools/overview",
+    "tools/preview",
+    "tools/run",
+    "tools/setup",
+    "tools/setup/options",
+    "tools/website",
+    "transcribe/format",
+    "transcribe/install",
+    "transcribe/mic",
+    "transcribe/run",
+    "transcribe/save",
+    "transcribe/status",
+    "trash",
+    "trash/delete",
+    "trash/list",
+    "trash/restore",
+    "typedpath",
+    "unzip",
+    "vault/cancel",
+    "vault/decrypt",
+    "vault/encrypt",
+    "vault/inspect",
+    "vault/limits",
+    "vault/passphrase",
+    "vault/status",
+    "watch/clear",
+    "watch/export",
+    "watch/kill",
+    "watch/list",
+    "watch/presets",
+    "watch/remove",
+    "watch/run",
+    "watch/start",
+    "watch/state",
+    "watch/stop",
+    "window/get",
+    "window/reset",
+    "window/set",
+    "workspace/delete",
+    "workspace/export",
+    "workspace/export-save",
+    "workspace/import",
+    "workspace/list",
+    "workspace/resolve",
+    "workspace/save",
+    "workspace/trust",
+    "zip"
+  ],
+  "embeddedApps": {
+    "calc": {
+      "dir": "universal_calculator",
+      "script": [
+        "https://cdn.jsdelivr.net"
+      ],
+      "style": [
+        "https://cdn.jsdelivr.net",
+        "https://fonts.googleapis.com"
+      ],
+      "font": [
+        "https://cdn.jsdelivr.net",
+        "https://fonts.gstatic.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ".hub-button{display:none!important}.brand{pointer-events:none}",
+      "evalFormulas": true
+    },
+    "timer": {
+      "dir": "interval_timer",
+      "script": [
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [
+        "https://img.youtube.com",
+        "https://i.ytimg.com"
+      ],
+      "frame": [],
+      "connect": [
+        "https://cdnjs.cloudflare.com"
+      ],
+      "hideCss": ".hub-return-btn{display:none!important}"
+    },
+    "paint": {
+      "dir": "paint",
+      "script": [],
+      "style": [
+        "https://fonts.googleapis.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ".hub-return-btn{display:none!important}"
+    },
+    "balatro": {
+      "dir": "balatro",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "blackjack": {
+      "dir": "blackjack",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "breakout": {
+      "dir": "breakout",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "codecaine_bros": {
+      "dir": "codecaine_bros",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "connect4": {
+      "dir": "connect4",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "dr_codecaine": {
+      "dir": "dr_codecaine",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "flappy_bird": {
+      "dir": "flappy_bird",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "frogger": {
+      "dir": "frogger_studio",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "lolo": {
+      "dir": "lolo",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "math_munchers": {
+      "dir": "math_munchers",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "maze_generator": {
+      "dir": "maze_generator",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "minesweeper": {
+      "dir": "minesweeper",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "pacman": {
+      "dir": "pacman",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "poker": {
+      "dir": "poker",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "pong": {
+      "dir": "pong",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "rat_screw": {
+      "dir": "rat_screw",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "rodents_revenge": {
+      "dir": "rodents_revenge",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "skifree": {
+      "dir": "skifree",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "snake": {
+      "dir": "snake_studio",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "tetris": {
+      "dir": "tetris_studio",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "tictactoe": {
+      "dir": "tictactoe",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "typing": {
+      "dir": "typing_studio",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "word_search": {
+      "dir": "word_search",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "yahtzee": {
+      "dir": "yahtzee",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "jezzball": {
+      "dir": "jezzball",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "chips_challenge": {
+      "dir": "chips_challenge",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "pipe_dream": {
+      "dir": "pipe_dream",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "solitaire": {
+      "dir": "solitaire",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "pinball": {
+      "dir": "pinball",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "asteroids": {
+      "dir": "asteroids",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "space_invaders": {
+      "dir": "space_invaders",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "bomberman": {
+      "dir": "bomberman",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "missile_command": {
+      "dir": "missile_command",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "qbert": {
+      "dir": "qbert",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "centipede": {
+      "dir": "centipede",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "artillery": {
+      "dir": "artillery",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "pool": {
+      "dir": "pool",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "lunar_lander": {
+      "dir": "lunar_lander",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "cyber2048": {
+      "dir": "cyber2048",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "sokoban": {
+      "dir": "sokoban",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "reversi_checkers": {
+      "dir": "reversi_checkers",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "uno": {
+      "dir": "uno",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "bowling": {
+      "dir": "bowling",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "darts": {
+      "dir": "darts",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "bejeweled": {
+      "dir": "bejeweled",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "balloon_fight": {
+      "dir": "balloon_fight",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "marble_madness": {
+      "dir": "marble_madness",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "mappy": {
+      "dir": "mappy",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "cyber_maker": {
+      "dir": "cyber_maker",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "lemmings": {
+      "dir": "lemmings",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "lode_runner": {
+      "dir": "lode_runner",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "chuchu_rocket": {
+      "dir": "chuchu_rocket",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "rampart": {
+      "dir": "rampart",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "qix": {
+      "dir": "qix",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "magical_drop": {
+      "dir": "magical_drop",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "peggle": {
+      "dir": "peggle",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "memory_match": {
+      "dir": "memory_match",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "vampire_survivors": {
+      "dir": "vampire_survivors",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "game_show": {
+      "dir": "game_show",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    },
+    "slots": {
+      "dir": "slots",
+      "script": [
+        "https://cdn.tailwindcss.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "style": [
+        "https://fonts.googleapis.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "font": [
+        "https://fonts.gstatic.com",
+        "https://cdnjs.cloudflare.com"
+      ],
+      "img": [],
+      "frame": [],
+      "connect": [],
+      "hideCss": ""
+    }
+  },
+  "sysinfoProbeCatalog": [
+    {
+      "method": "version",
+      "category": "Hardware",
+      "label": "Systeminformation Library Version",
+      "description": "Installed version of the systeminformation telemetry engine."
+    },
+    {
+      "method": "system",
+      "category": "Hardware",
+      "label": "System Model & UUID",
+      "description": "Hardware manufacturer, model, serial, UUID, and SKU."
+    },
+    {
+      "method": "bios",
+      "category": "Hardware",
+      "label": "BIOS / UEFI Firmware",
+      "description": "BIOS vendor, version, release date, and revision."
+    },
+    {
+      "method": "baseboard",
+      "category": "Hardware",
+      "label": "Motherboard / Logic Board",
+      "description": "Baseboard manufacturer, model, version, serial, and memory slots."
+    },
+    {
+      "method": "chassis",
+      "category": "Hardware",
+      "label": "Chassis / Enclosure",
+      "description": "Physical enclosure type, manufacturer, model, and serial."
+    },
+    {
+      "method": "uuid",
+      "category": "Hardware",
+      "label": "System & Hardware UUIDs",
+      "description": "OS installation UUID, hardware UUID, and MAC identifiers."
+    },
+    {
+      "method": "pci",
+      "category": "Hardware",
+      "label": "PCI / PCIe Bus Devices",
+      "description": "PCI and PCIe slots, buses, device classes, vendor/device IDs, and kernel drivers."
+    },
+    {
+      "method": "thunderbolt",
+      "category": "Hardware",
+      "label": "Thunderbolt / USB4 Buses",
+      "description": "Thunderbolt and USB4 controllers, port UUIDs, buses, and link speeds."
+    },
+    {
+      "method": "cpu",
+      "category": "CPU",
+      "label": "Processor Architecture",
+      "description": "CPU brand, vendor, family, model, cores, speeds, and cache sizes."
+    },
+    {
+      "method": "npu",
+      "category": "CPU",
+      "label": "Neural Processing Unit (NPU)",
+      "description": "AI / Neural Engine accelerator vendor, model, core count, and driver."
+    },
+    {
+      "method": "cpuFlags",
+      "category": "CPU",
+      "label": "CPU Instruction Set Flags",
+      "description": "Supported processor instruction set extensions and flags."
+    },
+    {
+      "method": "cpuCache",
+      "category": "CPU",
+      "label": "CPU Cache Hierarchy",
+      "description": "L1d, L1i, L2, and L3 cache sizes."
+    },
+    {
+      "method": "cpuCurrentSpeed",
+      "category": "CPU",
+      "label": "CPU Clock Speeds",
+      "description": "Current average, min, max, and per-core GHz clock speeds."
+    },
+    {
+      "method": "cpuTemperature",
+      "category": "CPU",
+      "label": "CPU Temperatures",
+      "description": "Main package, per-core, chipset, and socket thermal sensors."
+    },
+    {
+      "method": "fans",
+      "category": "CPU",
+      "label": "Cooling Fans & RPM",
+      "description": "System cooling fan RPM speeds, PWM levels, and sensor labels."
+    },
+    {
+      "method": "cpuCurrentLoad",
+      "category": "CPU",
+      "label": "CPU Load Breakdown",
+      "description": "Overall and per-core user, system, idle, and IRQ CPU load percentages."
+    },
+    {
+      "method": "cpuFullLoad",
+      "category": "CPU",
+      "label": "Cumulative Full CPU Load",
+      "description": "Cumulative CPU load percentage since boot."
+    },
+    {
+      "method": "currentLoad",
+      "category": "CPU",
+      "label": "CPU Load Breakdown (Legacy Alias)",
+      "description": "Overall and per-core CPU load percentages (v5 alias for cpuCurrentLoad)."
+    },
+    {
+      "method": "fullLoad",
+      "category": "CPU",
+      "label": "Cumulative Full CPU Load (Legacy Alias)",
+      "description": "Cumulative CPU load percentage since boot (v5 alias for cpuFullLoad)."
+    },
+    {
+      "method": "mem",
+      "category": "Memory",
+      "label": "Memory & Swap Usage",
+      "description": "Total, free, used, active, available, buffered/cached, and swap RAM."
+    },
+    {
+      "method": "memLayout",
+      "category": "Memory",
+      "label": "Physical RAM Modules (DIMMs)",
+      "description": "Physical memory banks, stick sizes, DDR type, clock speed, and part numbers."
+    },
+    {
+      "method": "battery",
+      "category": "Memory",
+      "label": "Battery & Power Status",
+      "description": "Charge percentage, AC status, cycle count, health, and capacity in mWh."
+    },
+    {
+      "method": "fsSize",
+      "category": "Storage",
+      "label": "Mounted Filesystems",
+      "description": "Mounted volumes/drives, filesystem types, capacity, used bytes, and mount points.",
+      "hasParam": true,
+      "defaultParam": ""
+    },
+    {
+      "method": "fsOpenFiles",
+      "category": "Storage",
+      "label": "Open File Descriptors",
+      "description": "System-wide max, allocated, and available open file descriptors."
+    },
+    {
+      "method": "blockDevices",
+      "category": "Storage",
+      "label": "Block Devices & Partitions",
+      "description": "Disks, partitions, UUIDs, labels, mount points, and removable media."
+    },
+    {
+      "method": "fsStats",
+      "category": "Storage",
+      "label": "Filesystem Read/Write Stats",
+      "description": "Filesystem read/write byte counters and transfer rates."
+    },
+    {
+      "method": "disksIO",
+      "category": "Storage",
+      "label": "Disk I/O Throughput",
+      "description": "Read/write IOPS, byte transfer counts, and I/O wait metrics."
+    },
+    {
+      "method": "diskLayout",
+      "category": "Storage",
+      "label": "Physical Storage Drives",
+      "description": "Physical SSD/NVMe/HDD drives, vendor, firmware, serial, interface, and SMART status."
+    },
+    {
+      "method": "diskSpeed",
+      "category": "Storage",
+      "label": "Disk Sequential Speed Benchmark",
+      "description": "Sequential uncached write and read throughput benchmark in MB/s.",
+      "hasParam": true,
+      "defaultParam": "16"
+    },
+    {
+      "method": "gpu",
+      "category": "Graphics",
+      "label": "Graphics Controllers (GPUs)",
+      "description": "GPU vendor, model, VRAM, bus, core count, and Metal/DirectX capabilities."
+    },
+    {
+      "method": "displays",
+      "category": "Graphics",
+      "label": "Displays & Monitors",
+      "description": "Attached display monitors, native/current resolutions, refresh rates, and connections."
+    },
+    {
+      "method": "graphics",
+      "category": "Graphics",
+      "label": "Combined GPUs & Displays",
+      "description": "Combined graphics controllers and attached display monitors snapshot."
+    },
+    {
+      "method": "networkInterfaceDefault",
+      "category": "Network",
+      "label": "Default Network Interface",
+      "description": "Name of the active primary network interface."
+    },
+    {
+      "method": "networkGatewayDefault",
+      "category": "Network",
+      "label": "Default Network Gateway",
+      "description": "Active default router IP address."
+    },
+    {
+      "method": "networkInterfaces",
+      "category": "Network",
+      "label": "Network Interfaces (NICs)",
+      "description": "IPv4/IPv6 addresses, MAC addresses, MTU, link speed, and carrier state.",
+      "hasParam": true,
+      "defaultParam": ""
+    },
+    {
+      "method": "networkStats",
+      "category": "Network",
+      "label": "Network Interface Traffic",
+      "description": "Received/transmitted bytes, throughput per second, packet drops, and errors.",
+      "hasParam": true,
+      "defaultParam": ""
+    },
+    {
+      "method": "networkRoutes",
+      "category": "Network",
+      "label": "IPv4 / IPv6 Routing Table",
+      "description": "Configured network routes including destination CIDR, gateway, interface, metric, and family."
+    },
+    {
+      "method": "networkConnections",
+      "category": "Network",
+      "label": "Active TCP/UDP Connections",
+      "description": "Open network sockets, local/peer addresses, ports, states, and owning PIDs."
+    },
+    {
+      "method": "inetCheckSite",
+      "category": "Network",
+      "label": "HTTP Site Reachability Check",
+      "description": "HTTP status code and response time to a target URL.",
+      "hasParam": true,
+      "defaultParam": "https://google.com"
+    },
+    {
+      "method": "inetChecksite",
+      "category": "Network",
+      "label": "HTTP Site Reachability Check (Legacy Alias)",
+      "description": "HTTP status code and response time to a target URL (v5 alias for inetCheckSite).",
+      "hasParam": true,
+      "defaultParam": "https://google.com"
+    },
+    {
+      "method": "inetLatency",
+      "category": "Network",
+      "label": "Internet Ping Latency",
+      "description": "Round-trip latency in milliseconds to a target host.",
+      "hasParam": true,
+      "defaultParam": "1.1.1.1"
+    },
+    {
+      "method": "inetPublicIp",
+      "category": "Network",
+      "label": "Public External IPv4 & IPv6",
+      "description": "External public IPv4 and IPv6 addresses with lookup latency in ms.",
+      "hasParam": true,
+      "defaultParam": "5000"
+    },
+    {
+      "method": "inetSpeed",
+      "category": "Network",
+      "label": "Internet Bandwidth Speed Test",
+      "description": "Download and upload throughput benchmark in Mbit/s across 4 parallel streams.",
+      "hasParam": true,
+      "defaultParam": ""
+    },
+    {
+      "method": "wifiNetworks",
+      "category": "Network",
+      "label": "Visible Wi-Fi Networks",
+      "description": "Nearby SSIDs, BSSIDs, channels, signal quality, and security modes."
+    },
+    {
+      "method": "wifiInterfaces",
+      "category": "Network",
+      "label": "Wi-Fi Adapters",
+      "description": "Wireless network interface cards, MACs, and vendors."
+    },
+    {
+      "method": "wifiConnections",
+      "category": "Network",
+      "label": "Active Wi-Fi Connections",
+      "description": "Currently associated Wi-Fi access points, SSID, BSSID, channel, and TX rate."
+    },
+    {
+      "method": "audio",
+      "category": "Peripherals",
+      "label": "Audio Devices",
+      "description": "Sound cards, codecs, input/output channels, and manufacturers."
+    },
+    {
+      "method": "bluetoothDevices",
+      "category": "Peripherals",
+      "label": "Bluetooth Devices",
+      "description": "Paired and nearby Bluetooth peripherals, MACs, and battery levels."
+    },
+    {
+      "method": "printer",
+      "category": "Peripherals",
+      "label": "Printers & Queues",
+      "description": "Configured local and network printers and their status."
+    },
+    {
+      "method": "usb",
+      "category": "Peripherals",
+      "label": "USB Bus & Devices",
+      "description": "Connected USB controllers, hubs, keyboards, mice, and storage devices."
+    },
+    {
+      "method": "serialPorts",
+      "category": "Peripherals",
+      "label": "Serial & UART Ports",
+      "description": "RS-232 and USB-Serial ports, device paths, manufacturers, and PnP IDs."
+    },
+    {
+      "method": "camera",
+      "category": "Peripherals",
+      "label": "Cameras & Webcams",
+      "description": "Built-in and external video capture cameras, vendors, and connections."
+    },
+    {
+      "method": "keyboard",
+      "category": "Peripherals",
+      "label": "Keyboards",
+      "description": "Connected physical and wireless keyboards, vendors, and connection buses."
+    },
+    {
+      "method": "mouse",
+      "category": "Peripherals",
+      "label": "Mice & Pointing Devices",
+      "description": "Connected mice, trackpads, pointing devices, vendors, and connections."
+    },
+    {
+      "method": "processes",
+      "category": "Processes",
+      "label": "Running Process Table",
+      "description": "Active processes with PID, parent PID, CPU %, memory %, user, and state."
+    },
+    {
+      "method": "processLoad",
+      "category": "Processes",
+      "label": "Process Resource Load",
+      "description": "CPU and memory utilization for a specific process name.",
+      "hasParam": true,
+      "defaultParam": "bun"
+    },
+    {
+      "method": "processFocused",
+      "category": "Processes",
+      "label": "Focused Foreground Process",
+      "description": "Currently focused frontmost application window PID, name, and executable path."
+    },
+    {
+      "method": "services",
+      "category": "Processes",
+      "label": "System Services & Daemons",
+      "description": "Running state and resource usage of background services.",
+      "hasParam": true,
+      "defaultParam": "*"
+    },
+    {
+      "method": "users",
+      "category": "Processes",
+      "label": "Logged-in User Sessions",
+      "description": "Active user logins, TTYs, login times, and last commands."
+    },
+    {
+      "method": "osInfo",
+      "category": "Software",
+      "label": "Operating System Info",
+      "description": "OS distro, release, codename, kernel, architecture, hostname, and UEFI status."
+    },
+    {
+      "method": "versions",
+      "category": "Software",
+      "label": "Installed Toolchain Versions",
+      "description": "Detected versions of kernel, OpenSSL, Node, Bun, Git, Python, Docker, etc.",
+      "hasParam": true,
+      "defaultParam": ""
+    },
+    {
+      "method": "software",
+      "category": "Software",
+      "label": "Installed OS Applications",
+      "description": "Installed system and user applications, versions, architectures, paths, and signers."
+    },
+    {
+      "method": "npm",
+      "category": "Software",
+      "label": "Local npm Packages",
+      "description": "Installed npm packages and resolved versions."
+    },
+    {
+      "method": "shell",
+      "category": "Software",
+      "label": "Default Login Shell",
+      "description": "Configured default command shell path."
+    },
+    {
+      "method": "time",
+      "category": "Software",
+      "label": "System Clock & Timezone",
+      "description": "Current epoch time, uptime, timezone identifier, and UTC offset."
+    },
+    {
+      "method": "powerShellStart",
+      "category": "Software",
+      "label": "Start PowerShell Worker Pool",
+      "description": "Starts the persistent Windows PowerShell pool for faster telemetry queries."
+    },
+    {
+      "method": "powerShellRelease",
+      "category": "Software",
+      "label": "Release PowerShell Worker Pool",
+      "description": "Terminates the persistent Windows PowerShell worker pool."
+    },
+    {
+      "method": "dockerInfo",
+      "category": "Virtualization",
+      "label": "Docker Engine Info",
+      "description": "Docker daemon configuration, server version, storage driver, and container counts."
+    },
+    {
+      "method": "dockerImages",
+      "category": "Virtualization",
+      "label": "Docker Images",
+      "description": "Local Docker images with tags, IDs, sizes, and creation dates.",
+      "hasParam": true,
+      "defaultParam": "false"
+    },
+    {
+      "method": "dockerContainers",
+      "category": "Virtualization",
+      "label": "Docker Containers",
+      "description": "Running and stopped Docker container instances, ports, and mounts.",
+      "hasParam": true,
+      "defaultParam": "true"
+    },
+    {
+      "method": "dockerContainerStats",
+      "category": "Virtualization",
+      "label": "Docker Container Stats",
+      "description": "CPU, memory, network, and block I/O telemetry for containers.",
+      "hasParam": true,
+      "defaultParam": "*"
+    },
+    {
+      "method": "dockerContainerProcesses",
+      "category": "Virtualization",
+      "label": "Docker Container Processes",
+      "description": "Processes executing inside a target Docker container.",
+      "hasParam": true,
+      "defaultParam": "*"
+    },
+    {
+      "method": "dockerVolumes",
+      "category": "Virtualization",
+      "label": "Docker Volumes",
+      "description": "Docker storage volumes, drivers, and host mountpoints."
+    },
+    {
+      "method": "dockerAll",
+      "category": "Virtualization",
+      "label": "Complete Docker Snapshot",
+      "description": "Combined Docker engine info, containers, stats, processes, images, and volumes."
+    },
+    {
+      "method": "vboxInfo",
+      "category": "Virtualization",
+      "label": "VirtualBox VMs",
+      "description": "Oracle VirtualBox virtual machines, states,ゲスト OS types, and resource allocations."
+    },
+    {
+      "method": "getStaticData",
+      "category": "Virtualization",
+      "label": "Static Hardware Snapshot",
+      "description": "Combined static hardware inventory (system, BIOS, baseboard, CPU, GPU, displays, disks)."
+    },
+    {
+      "method": "getDynamicData",
+      "category": "Virtualization",
+      "label": "Dynamic Telemetry Snapshot",
+      "description": "Combined live dynamic telemetry (load, memory, disk I/O, network stats, temps, processes)."
+    },
+    {
+      "method": "getAllData",
+      "category": "Virtualization",
+      "label": "Full System Audit (All Data)",
+      "description": "Complete static and dynamic hardware, OS, storage, network, and process audit."
+    },
+    {
+      "method": "get",
+      "category": "Virtualization",
+      "label": "Custom Query Builder (get)",
+      "description": "Selective query across multiple systeminformation domains via JSON or comma list.",
+      "hasParam": true,
+      "defaultParam": "cpu,mem"
+    },
+    {
+      "method": "observe",
+      "category": "Virtualization",
+      "label": "Observer Telemetry Sample",
+      "description": "Captures a single timed observation sample for the specified telemetry keys.",
+      "hasParam": true,
+      "defaultParam": "currentLoad,mem"
+    }
+  ]
+}
