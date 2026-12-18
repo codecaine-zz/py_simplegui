@@ -22,6 +22,7 @@ from .dx_helpers import (
     encode_qr_svg,
 )
 from .host import BrowserHostServer, HostedSession
+from .parity import _SimpleWindowParityMixin
 from .renderer import generate_window_html
 from .system import (
     copy_to_clipboard,
@@ -118,7 +119,7 @@ class _PyWebviewApi:
         return self._window._dispatch_ipc(method, args)
 
 
-class SimpleWindow:
+class SimpleWindow(_SimpleWindowParityMixin):
     """Fluent, cross-platform desktop RAD GUI window powered by pywebview and modern web UI."""
 
     def __init__(
@@ -2006,6 +2007,17 @@ class SimpleWindow:
         for tid in list(self._timers.keys()):
             self.remove_timer(tid)
         self.dialogs.cancel_all_pending()
+        for w in getattr(self, "_watchers", []):
+            try:
+                w.stop()
+            except Exception:
+                pass
+        sil = getattr(self, "_single_instance_lock", None)
+        if sil is not None:
+            try:
+                sil.release()
+            except Exception:
+                pass
         if self.auto_save_state:
             self.save_app_form_state_or()
         for cb in self._lifecycle_handlers.get("close", []):
@@ -2042,16 +2054,27 @@ class SimpleWindow:
 
         self._closed_once = False
         self._ui_thread_id = threading.get_ident()
-        wv_win = webview.create_window(
-            title=self.title,
-            html=html_doc,
-            js_api=self._bridge,
-            width=self.width,
-            height=self.height,
-            on_top=self.always_on_top,
-            fullscreen=self.fullscreen,
-            background_color=bg,
-        )
+        wv_kwargs: dict[str, Any] = {
+            "title": self.title,
+            "html": html_doc,
+            "js_api": self._bridge,
+            "width": self.width,
+            "height": self.height,
+            "on_top": self.always_on_top,
+            "fullscreen": self.fullscreen,
+            "background_color": bg,
+        }
+        if hasattr(self, "_resizable"):
+            wv_kwargs["resizable"] = bool(getattr(self, "_resizable"))
+        if hasattr(self, "_min_size"):
+            wv_kwargs["min_size"] = tuple(getattr(self, "_min_size"))
+        if hasattr(self, "_frameless"):
+            wv_kwargs["frameless"] = bool(getattr(self, "_frameless"))
+        if hasattr(self, "_x") and getattr(self, "_x") is not None:
+            wv_kwargs["x"] = int(getattr(self, "_x"))
+        if hasattr(self, "_y") and getattr(self, "_y") is not None:
+            wv_kwargs["y"] = int(getattr(self, "_y"))
+        wv_win = webview.create_window(**wv_kwargs)
         self._webview_window = wv_win
         self.is_window_running = True
         try:

@@ -6,10 +6,18 @@
 
 - **Dual Ergonomic API**: Write idiomatic Python (`create_window`, `with win.card(...):`, `win.add_button(...)`, `win.get_form_values()`) **or** `camelCase` parity (`createWindow`, `win.beginCard(...)`, `win.addButton(...)`, `win.getFormValues()`).
 - **409 Built-in Visual Themes**: Full dark, light, OS-native, retro, and futuristic FX themes with contrast-checked semantic tokens (`--danger`, `--warning`, `--success`, `--info`).
-- **Rich Desktop Controls**: Standard inputs, compound labeled `add_form_*` fields, responsive sticky-header data tables, accessible tabs, SVG charts/gauges/sparklines, Kanban boards, AI chat threads, markdown & code views.
+- **Rich Desktop Controls**: Standard inputs, compound labeled `add_form_*` fields, responsive sticky-header data tables, accessible tabs, SVG charts/gauges/sparklines, Kanban boards, AI chat threads, markdown & code views, all **49 enterprise & pack UI components** (`drawer`, `tour`, `autocomplete`, `query_builder`, `node_graph`, `cron_builder`, `hex_viewer`, `gantt_timeline`, etc.), **28 mid-tier controls**, plus DX helpers (`auto_form`, `enable_undo_redo`, `add_shortcut_help_modal`, `add_health_pill`).
 - **Native `<dialog>` & Toast Engine**: `win.info`, `win.warn`, `win.error`, `win.ask`, `win.prompt`, `win.fire`, `win.toast`, and native/fallback file pickers.
 - **Reactive State & Atomic Persistence**: `win.set_state`, `win.on_state_change`, two-way `win.bind_state`, and crash-safe `form_state.json` persistence that automatically excludes passwords and output logs.
-- **Visual RAD Form Designer Studio**: Drag-free point-and-click form designer with live theme preview, property inspector, starter templates, and instant runnable Python code generation.
+- **Visual RAD Form Designer Studio**: Point-and-click form designer with live theme preview, property inspector, starter templates, and instant runnable Python code generation.
+
+## 📦 Installation
+
+Requires Python 3.10+ and `pywebview>=5.0` (or run any app in browser mode with `SIMPLEGUI_BACKEND=browser`):
+
+```bash
+python3 -m pip install -e .
+```
 
 ## 🚀 5-Minute Quick Start
 
@@ -29,8 +37,22 @@ win.add_button(
     lambda w: w.info("Welcome!", f"Hello {w.get_text('txtUser') or 'Friend'}, you are logged in!"),
 ).bg("#0284c7").color("#ffffff").bold()
 
-win.run()
+if __name__ == "__main__":
+    win.run()
 ```
+
+## 📚 Documentation
+
+| Guide | Who it's for |
+| :--- | :--- |
+| [📚 Documentation Hub](docs/README.md) | Overview, learning paths & runnable demos |
+| [🐣 Getting Started](docs/GETTING_STARTED.md) | Beginners: install, 4 Golden Rules & 3 progressive tutorials |
+| [🎛️ Controls & Layouts](docs/CONTROLS_AND_LAYOUTS.md) | Rows, grids, cards, tabs, `SimpleControlRef` & all 13 control categories |
+| [⚡ State, Events & Dialogs](docs/STATE_EVENTS_AND_DIALOGS.md) | Accessors, reactive state, auto-save, events, menus, dialogs, timers & DX helpers |
+| [🎨 Themes, System & Hosting](docs/THEMES_SYSTEM_AND_HOSTING.md) | 409 themes, OS utilities, `SCREENSHOT_MODE=1`, HTTP/SSE hosting, Visual Designer & CLI |
+| [🔄 Bun → Python Parity Guide](docs/BUN_TO_PYTHON_PARITY.md) | Migrating from `bun_rad_studio` SimpleGUI + full parity breakdown |
+| [💡 Cheat Sheet & Cookbook](docs/CHEATSHEET_AND_COOKBOOK.md) | 20 "How Do I...?" recipes, troubleshooting & complete Studio template |
+| [📘 Single-Page API Reference](docs/API.md) | Condensed quick-reference index |
 
 ## 🛠️ CLI Commands
 
@@ -69,5 +91,3 @@ python3 applications/file_manager_studio.py --server --port 18785
 python3 -m py_simplegui filemanager ls ~/Documents --json
 python3 -m py_simplegui filemanager hash myfile.bin --json
 ```
-
-See [docs/API.md](docs/API.md) for the complete API reference.

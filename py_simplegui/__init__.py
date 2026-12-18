@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .components import get_ui_client_html, get_ui_default_sizes, render_ui_component
 from .controls import SimpleControlRef
 from .dialogs import DialogResult, SimpleDialogs
 from .dx_helpers import (
@@ -22,8 +23,13 @@ from .dx_helpers import (
 )
 from .host import BrowserHostServer, HostedHub, HostedSession
 from .system import (
+    PathWatcher,
+    SingleInstanceLock,
+    SleepInhibitor,
     clear_clipboard,
+    clipboard,
     copy_to_clipboard,
+    delete_secret,
     desktop_dir,
     documents_dir,
     downloads_dir,
@@ -31,18 +37,39 @@ from .system import (
     get_displays,
     get_env_info,
     get_primary_display,
+    get_secret,
+    get_system_appearance,
     get_system_places,
     home_dir,
+    is_keychain_available,
     is_screenshot_mode,
     load_state_from_file,
+    move_to_trash,
     notify,
+    open_in_editor,
+    open_in_terminal,
     open_path,
     open_url,
+    pick_file,
+    pick_files,
+    pick_folder,
+    prevent_sleep,
+    read_clipboard_image,
     read_clipboard_text,
     redact_system_info,
+    request_single_instance_lock,
     reveal_in_folder,
+    save_file_dialog,
     save_state_to_file,
+    secrets,
+    send_notification,
+    set_dock_badge,
+    set_secret,
     temp_dir,
+    trash_item,
+    watch_path,
+    watch_system_appearance,
+    write_clipboard_image,
 )
 from .themes import (
     DEFAULT_FAVORITE_SIMPLEGUI_THEMES,
@@ -136,6 +163,37 @@ class _SimpleGuiNamespace:
     documentsDir = staticmethod(documents_dir)
     temp_dir = staticmethod(temp_dir)
     tempDir = staticmethod(temp_dir)
+    open_in_terminal = staticmethod(open_in_terminal)
+    openInTerminal = staticmethod(open_in_terminal)
+    open_in_editor = staticmethod(open_in_editor)
+    openInEditor = staticmethod(open_in_editor)
+    move_to_trash = staticmethod(move_to_trash)
+    moveToTrash = staticmethod(move_to_trash)
+    trashItem = staticmethod(trash_item)
+    get_secret = staticmethod(get_secret)
+    getSecret = staticmethod(get_secret)
+    set_secret = staticmethod(set_secret)
+    setSecret = staticmethod(set_secret)
+    delete_secret = staticmethod(delete_secret)
+    deleteSecret = staticmethod(delete_secret)
+    is_keychain_available = staticmethod(is_keychain_available)
+    isKeychainAvailable = staticmethod(is_keychain_available)
+    watch_path = staticmethod(watch_path)
+    watchPath = staticmethod(watch_path)
+    get_system_appearance = staticmethod(get_system_appearance)
+    getSystemAppearance = staticmethod(get_system_appearance)
+    watch_system_appearance = staticmethod(watch_system_appearance)
+    watchSystemAppearance = staticmethod(watch_system_appearance)
+    request_single_instance_lock = staticmethod(request_single_instance_lock)
+    requestSingleInstanceLock = staticmethod(request_single_instance_lock)
+    prevent_sleep = staticmethod(prevent_sleep)
+    preventSleep = staticmethod(prevent_sleep)
+    set_dock_badge = staticmethod(set_dock_badge)
+    setDockBadge = staticmethod(set_dock_badge)
+    clipboard = clipboard
+    secrets = secrets
+    render_ui_component = staticmethod(render_ui_component)
+    renderUIComponent = staticmethod(render_ui_component)
 
 
 simplegui = _SimpleGuiNamespace()
@@ -149,20 +207,25 @@ __all__ = [
     "HostedHub",
     "HostedSession",
     "NODE_GRAPH_PRESETS",
+    "PathWatcher",
     "SIMPLEGUI_THEMES",
     "SimpleControlRef",
     "SimpleDialogs",
     "SimpleWindow",
+    "SingleInstanceLock",
+    "SleepInhibitor",
     "UNIT_PRESETS",
     "UndoRedoController",
     "build_semantic_palette",
     "clear_clipboard",
+    "clipboard",
     "compile_query_predicate",
     "compile_query_sql",
     "convert_unit_value",
     "copy_to_clipboard",
     "createWindow",
     "create_window",
+    "delete_secret",
     "describe_cron",
     "desktop_dir",
     "documents_dir",
@@ -178,32 +241,56 @@ __all__ = [
     "get_next_cron_runs",
     "get_primary_display",
     "get_saved_theme",
+    "get_secret",
     "get_semantic_colors",
     "get_syntax_palette",
+    "get_system_appearance",
     "get_system_places",
     "get_theme",
     "get_theme_fx",
     "get_theme_keys",
+    "get_ui_client_html",
+    "get_ui_default_sizes",
     "home_dir",
     "is_fx_theme",
+    "is_keychain_available",
     "is_screenshot_mode",
     "list_themes",
     "load_state_from_file",
+    "move_to_trash",
     "newSimpleWindow",
     "newWindow",
     "new_simple_window",
     "new_window",
     "notify",
+    "open_in_editor",
+    "open_in_terminal",
     "open_path",
     "open_url",
+    "pick_file",
+    "pick_files",
+    "pick_folder",
+    "prevent_sleep",
+    "read_clipboard_image",
     "read_clipboard_text",
     "redact_system_info",
     "register_theme",
+    "render_ui_component",
+    "request_single_instance_lock",
     "reveal_in_folder",
+    "save_file_dialog",
     "save_state_to_file",
     "save_theme",
+    "secrets",
     "semantic_css_vars",
+    "send_notification",
+    "set_dock_badge",
+    "set_secret",
     "should_persist_control",
     "simplegui",
     "temp_dir",
+    "trash_item",
+    "watch_path",
+    "watch_system_appearance",
+    "write_clipboard_image",
 ]

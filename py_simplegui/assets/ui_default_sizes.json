@@ -1,0 +1,198 @@
+{
+  "skeleton": [
+    320,
+    60
+  ],
+  "paper": [
+    320,
+    120
+  ],
+  "emptyState": [
+    360,
+    220
+  ],
+  "result": [
+    460,
+    260
+  ],
+  "appBar": [
+    700,
+    56
+  ],
+  "bottomNav": [
+    420,
+    56
+  ],
+  "fab": [
+    56,
+    56
+  ],
+  "speedDial": [
+    56,
+    56
+  ],
+  "backToTop": [
+    48,
+    44
+  ],
+  "drawer": [
+    140,
+    38
+  ],
+  "backdrop": [
+    120,
+    8
+  ],
+  "popover": [
+    140,
+    38
+  ],
+  "popconfirm": [
+    140,
+    38
+  ],
+  "tour": [
+    120,
+    8
+  ],
+  "autocomplete": [
+    320,
+    40
+  ],
+  "cascader": [
+    320,
+    40
+  ],
+  "treeSelect": [
+    320,
+    40
+  ],
+  "mentions": [
+    360,
+    90
+  ],
+  "signaturePad": [
+    420,
+    180
+  ],
+  "richText": [
+    520,
+    220
+  ],
+  "copyButton": [
+    140,
+    36
+  ],
+  "loadingButton": [
+    150,
+    38
+  ],
+  "avatarGroup": [
+    260,
+    44
+  ],
+  "descriptions": [
+    520,
+    170
+  ],
+  "statistic": [
+    200,
+    80
+  ],
+  "countdown": [
+    260,
+    80
+  ],
+  "watermark": [
+    420,
+    160
+  ],
+  "masonry": [
+    520,
+    300
+  ],
+  "imageCompare": [
+    420,
+    260
+  ],
+  "marquee": [
+    520,
+    36
+  ],
+  "typography": [
+    420,
+    32
+  ],
+  "chips": [
+    420,
+    36
+  ],
+  "virtualList": [
+    360,
+    280
+  ],
+  "anchor": [
+    200,
+    150
+  ],
+  "scrollProgress": [
+    200,
+    6
+  ],
+  "chatThread": [
+    560,
+    360
+  ],
+  "promptComposer": [
+    560,
+    110
+  ],
+  "logViewer": [
+    640,
+    320
+  ],
+  "queryBuilder": [
+    600,
+    260
+  ],
+  "nodeGraph": [
+    640,
+    380
+  ],
+  "cronBuilder": [
+    540,
+    260
+  ],
+  "hexViewer": [
+    620,
+    320
+  ],
+  "spreadsheetGrid": [
+    640,
+    320
+  ],
+  "multiSeriesChart": [
+    580,
+    280
+  ],
+  "ganttTimeline": [
+    640,
+    300
+  ],
+  "qrCode": [
+    220,
+    260
+  ],
+  "unitInput": [
+    260,
+    42
+  ],
+  "imageCropper": [
+    480,
+    320
+  ],
+  "micRecorder": [
+    360,
+    96
+  ]
+}

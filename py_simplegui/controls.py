@@ -59,6 +59,9 @@ class SimpleControlRef:
     def control_id(self) -> str:
         return str(self.spec.get("id", ""))
 
+    def get_id(self) -> str:
+        return self.control_id
+
     def __getattr__(self, name: str) -> Any:
         snake = camel_to_snake(name)
         if snake != name and hasattr(self, snake):
@@ -177,6 +180,11 @@ class SimpleControlRef:
         self._sync_live({"style": {"borderRadius": f"{int(px)}px"}})
         return self
 
+    border_radius = radius
+
+    def cursor(self, name: str) -> SimpleControlRef:
+        return self.style(cursor=str(name))
+
     def shadow(self, level: str = "medium") -> SimpleControlRef:
         self.spec["box_shadow"] = str(level)
         return self
@@ -211,6 +219,16 @@ class SimpleControlRef:
     def disable(self) -> SimpleControlRef:
         return self.enabled(False)
 
+    set_enabled = enabled
+
+    def is_enabled(self) -> bool:
+        return bool(self.spec.get("enabled", True))
+
+    def toggle_enabled(self) -> bool:
+        nxt = not self.is_enabled()
+        self.enabled(nxt)
+        return nxt
+
     def visible(self, flag: bool = True) -> SimpleControlRef:
         self.spec["visible"] = bool(flag)
         self._sync_live({"hidden": not bool(flag)})
@@ -221,6 +239,16 @@ class SimpleControlRef:
 
     def hide(self) -> SimpleControlRef:
         return self.visible(False)
+
+    set_visible = visible
+
+    def is_visible(self) -> bool:
+        return bool(self.spec.get("visible", True))
+
+    def toggle_visible(self) -> bool:
+        nxt = not self.is_visible()
+        self.visible(nxt)
+        return nxt
 
     def read_only(self, flag: bool = True) -> SimpleControlRef:
         self.spec["read_only"] = bool(flag)
@@ -278,6 +306,8 @@ class SimpleControlRef:
         self._sync_live({"options": opts})
         return self
 
+    set_options = options
+
     def value(self, val: Any = _CAMEL_RE_1) -> Any:
         if val is _CAMEL_RE_1:
             return self.get_value()
@@ -318,6 +348,55 @@ class SimpleControlRef:
 
     def toggle_checked(self) -> bool:
         return self._window.toggle_checked(self.control_id)
+
+    def set_checked(self, flag: bool = True) -> SimpleControlRef:
+        self._window.set_bool(self.control_id, bool(flag))
+        return self
+
+    def is_checked(self) -> bool:
+        return bool(self._window.get_bool(self.control_id))
+
+    def checked(self, flag: Any = _CAMEL_RE_1) -> Any:
+        if flag is _CAMEL_RE_1:
+            return self.is_checked()
+        return self.set_checked(bool(flag))
+
+    def set_html(self, html_str: str) -> SimpleControlRef:
+        self._window.set_html(self.control_id, html_str)
+        return self
+
+    def html(self, html_str: Any = _CAMEL_RE_1) -> Any:
+        if html_str is _CAMEL_RE_1:
+            return str(self.spec.get("text", ""))
+        return self.set_html(str(html_str))
+
+    def clear(self) -> SimpleControlRef:
+        ctype = str(self.spec.get("control_type") or "").lower()
+        if ctype == "listbox":
+            self._window.clear_list_items(self.control_id)
+        elif ctype in ("table", "grid_table", "spreadsheet_grid"):
+            self._window.set_table_rows(self.control_id, [])
+        else:
+            self._window.set_text(self.control_id, "")
+        return self
+
+    def filter_table(
+        self,
+        query_or_table_id: str,
+        source_rows: Any = None,
+        options_or_cb: Any = None,
+    ) -> SimpleControlRef:
+        if source_rows is not None:
+            self._window.bind_table_filter(self.control_id, query_or_table_id, source_rows, options_or_cb)
+            return self
+        q = str(query_or_table_id or "").strip().lower()
+        all_rows = self.spec.setdefault("_all_rows", list(self.spec.get("rows") or []))
+        if not q:
+            filtered = list(all_rows)
+        else:
+            filtered = [r for r in all_rows if any(q in str(cell).lower() for cell in (r or []))]
+        self._window.set_table_rows(self.control_id, filtered)
+        return self
 
     def get_selected_items(self) -> list[str]:
         val = self._window.get_value(self.control_id)
@@ -405,3 +484,84 @@ class SimpleControlRef:
     def on_card_move(self, handler: Callable[..., Any]) -> SimpleControlRef:
         self._window._register_event(self.control_id, "oncardmove", handler)
         return self
+
+    def on_sort(self, handler: Callable[..., Any]) -> SimpleControlRef:
+        self._window._register_event(self.control_id, "onsort", handler)
+        return self
+
+    def on_resize(self, handler: Callable[..., Any]) -> SimpleControlRef:
+        self._window._register_event(self.control_id, "onresize", handler)
+        return self
+
+    on_dblclick = on_double_click
+    bind_click = on_click
+    bind_change = on_change
+    bind_enter = on_enter
+    bind_dbl_click = on_double_click
+    bind_double_click = on_double_click
+    bind_value = bind_state
+    bind_control = bind_state
+
+    def on(self, event: str, handler: Callable[..., Any]) -> SimpleControlRef:
+        ev = camel_to_snake(str(event or "click"))
+        if ev.startswith("on_"):
+            ev = ev[3:]
+        mapping = {
+            "click": self.on_click,
+            "dblclick": self.on_double_click,
+            "dbl_click": self.on_double_click,
+            "double_click": self.on_double_click,
+            "rightclick": self.on_right_click,
+            "right_click": self.on_right_click,
+            "change": self.on_change,
+            "enter": self.on_enter,
+            "hover": self.on_hover,
+            "hover_exit": self.on_hover_exit,
+            "toggle": self.on_toggle,
+            "selection_change": self.on_selection_change,
+            "command": self.on_command,
+            "tab_close": self.on_tab_close,
+            "card_move": self.on_card_move,
+            "sort": self.on_sort,
+            "resize": self.on_resize,
+        }
+        fn = mapping.get(ev)
+        if fn is not None:
+            return fn(handler)
+        self._window._register_event(self.control_id, f"on{ev.replace('_', '')}", handler)
+        return self
+
+    def hover(
+        self,
+        on_enter: Callable[..., Any],
+        on_exit: Callable[..., Any] | None = None,
+    ) -> SimpleControlRef:
+        self.on_hover(on_enter)
+        if on_exit is not None:
+            self.on_hover_exit(on_exit)
+        return self
+
+    def bind_detail(
+        self,
+        column_to_control_map: dict[Any, str] | list[str | None],
+        on_row_select: Callable[..., Any] | None = None,
+    ) -> SimpleControlRef:
+        self._window.bind_master_detail(self.control_id, column_to_control_map, on_row_select)
+        return self
+
+    def bind_views(
+        self,
+        view_groups_map: dict[Any, list[str]],
+        on_tab_change: Callable[..., Any] | None = None,
+    ) -> SimpleControlRef:
+        self._window.bind_tab_views(self.control_id, view_groups_map, on_tab_change)
+        return self
+
+    def trigger_click(self, val: Any = None) -> Any:
+        return self._window.trigger_click(self.control_id, val)
+
+    def trigger_change(self, val: Any = None) -> Any:
+        return self._window.trigger_change(self.control_id, val)
+
+    def trigger_enter(self, val: Any = None) -> Any:
+        return self._window.trigger_enter(self.control_id, val)

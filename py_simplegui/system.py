@@ -7,13 +7,16 @@ import json
 import os
 import platform
 import re
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import webbrowser
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 
 def is_screenshot_mode() -> bool:
@@ -309,6 +312,635 @@ def get_system_places() -> list[dict[str, str]]:
     ]
 
 
+def open_in_terminal(target_path: str | Path | None = None) -> bool:
+    """Open a system terminal window at `target_path` (defaults to current working directory)."""
+    cwd = expand_path(target_path) if target_path else Path.cwd()
+    if cwd.is_file():
+        cwd = cwd.parent
+    dir_str = str(cwd)
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", "-a", "Terminal", dir_str])
+            return True
+        if os.name == "nt":
+            subprocess.Popen(["cmd", "/c", "start", "cmd", "/K", f"cd /d {dir_str}"])
+            return True
+        for exe in ("x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"):
+            if shutil.which(exe):
+                if exe == "gnome-terminal":
+                    subprocess.Popen([exe, "--working-directory", dir_str])
+                else:
+                    subprocess.Popen([exe], cwd=dir_str)
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def open_in_editor(target_path: str | Path) -> bool:
+    """Open `target_path` in the user's configured code editor ($VISUAL, $EDITOR, VS Code, or OS default)."""
+    p = str(expand_path(target_path))
+    for candidate in (os.environ.get("VISUAL", ""), os.environ.get("EDITOR", ""), "code"):
+        cmd = candidate.strip()
+        if cmd and shutil.which(cmd):
+            try:
+                subprocess.Popen([cmd, p])
+                return True
+            except Exception:
+                continue
+    return open_path(p)
+
+
+def move_to_trash(target_path: str | Path) -> bool:
+    """Move a file or folder safely to the OS Trash / Recycle Bin."""
+    p = expand_path(target_path)
+    if not p.exists():
+        return False
+    abs_str = str(p.resolve())
+    try:
+        if sys.platform == "darwin":
+            script = f'tell application "Finder" to delete POSIX file {json.dumps(abs_str)}'
+            res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+            if res.returncode == 0:
+                return True
+            # Fallback to macOS ~/.Trash when headless / Finder AppleEvents unavailable
+            trash_dir = Path.home() / ".Trash"
+            trash_dir.mkdir(parents=True, exist_ok=True)
+            dest = trash_dir / p.name
+            if dest.exists():
+                dest = trash_dir / f"{p.stem}_{int(time.time() * 1000)}{p.suffix}"
+            shutil.move(abs_str, str(dest))
+            return True
+        if os.name == "nt":
+            kind = "Directory" if p.is_dir() else "File"
+            ps = (
+                "Add-Type -AssemblyName Microsoft.VisualBasic; "
+                f"[Microsoft.VisualBasic.FileIO.FileSystem]::Delete{kind}("
+                f"{json.dumps(abs_str)}, 'OnlyErrorDialogs', 'SendToRecycleBin')"
+            )
+            res = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True)
+            return res.returncode == 0
+        if shutil.which("gio"):
+            res = subprocess.run(["gio", "trash", abs_str], capture_output=True)
+            if res.returncode == 0:
+                return True
+        xdg_data = Path(os.environ.get("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+        files_dir = xdg_data / "Trash" / "files"
+        files_dir.mkdir(parents=True, exist_ok=True)
+        dest = files_dir / p.name
+        if dest.exists():
+            dest = files_dir / f"{p.stem}_{int(time.time() * 1000)}{p.suffix}"
+        shutil.move(abs_str, str(dest))
+        return True
+    except Exception:
+        return False
+
+
+trash_item = move_to_trash
+
+
+def write_clipboard_image(png_bytes: bytes) -> bool:
+    """Write raw PNG bytes onto the OS clipboard."""
+    if not isinstance(png_bytes, (bytes, bytearray)):
+        return False
+    fd, tmp_path = tempfile.mkstemp(prefix="sg_clip_", suffix=".png")
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(bytes(png_bytes))
+        if sys.platform == "darwin":
+            script = f'set the clipboard to (read (POSIX file {json.dumps(tmp_path)}) as «class PNGf»)'
+            res = subprocess.run(["osascript", "-e", script], capture_output=True)
+            return res.returncode == 0
+        if sys.platform.startswith("linux"):
+            if shutil.which("wl-copy"):
+                res = subprocess.run(["wl-copy", "--type", "image/png"], input=bytes(png_bytes), capture_output=True)
+                return res.returncode == 0
+            if shutil.which("xclip"):
+                res = subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-i", tmp_path], capture_output=True)
+                return res.returncode == 0
+    except Exception:
+        pass
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+    return False
+
+
+def read_clipboard_image() -> bytes | None:
+    """Read PNG bytes from the OS clipboard when available, else return None."""
+    fd, tmp_path = tempfile.mkstemp(prefix="sg_clip_out_", suffix=".png")
+    os.close(fd)
+    try:
+        if sys.platform == "darwin":
+            if shutil.which("pngpaste"):
+                res = subprocess.run(["pngpaste", tmp_path], capture_output=True)
+                if res.returncode == 0 and Path(tmp_path).stat().st_size > 0:
+                    return Path(tmp_path).read_bytes()
+            script = (
+                f'set fp to open for access (POSIX file {json.dumps(tmp_path)}) with write permission\n'
+                'try\n'
+                '  set imgData to the clipboard as «class PNGf»\n'
+                '  write imgData to fp\n'
+                '  close access fp\n'
+                'on error\n'
+                '  close access fp\n'
+                '  error "no_png"\n'
+                'end try'
+            )
+            res = subprocess.run(["osascript", "-e", script], capture_output=True)
+            if res.returncode == 0 and Path(tmp_path).stat().st_size > 0:
+                return Path(tmp_path).read_bytes()
+        elif sys.platform.startswith("linux"):
+            if shutil.which("wl-paste"):
+                res = subprocess.run(["wl-paste", "--type", "image/png"], capture_output=True)
+                if res.returncode == 0 and res.stdout:
+                    return res.stdout
+            if shutil.which("xclip"):
+                res = subprocess.run(["xclip", "-selection", "clipboard", "-t", "image/png", "-o"], capture_output=True)
+                if res.returncode == 0 and res.stdout:
+                    return res.stdout
+    except Exception:
+        pass
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+    return None
+
+
+def is_keychain_available() -> bool:
+    """Return True when the platform credential store CLI is available."""
+    if sys.platform == "darwin":
+        return shutil.which("security") is not None
+    if sys.platform.startswith("linux"):
+        return shutil.which("secret-tool") is not None
+    return False
+
+
+def get_secret(service: str, account: str) -> str | None:
+    """Retrieve a secret from the OS keychain (`security` / `secret-tool`); returns None if missing/unavailable."""
+    try:
+        if sys.platform == "darwin" and shutil.which("security"):
+            res = subprocess.run(
+                ["security", "find-generic-password", "-s", str(service), "-a", str(account), "-w"],
+                capture_output=True,
+                text=True,
+            )
+            return res.stdout.rstrip("\r\n") if res.returncode == 0 else None
+        if sys.platform.startswith("linux") and shutil.which("secret-tool"):
+            res = subprocess.run(
+                ["secret-tool", "lookup", "service", str(service), "account", str(account)],
+                capture_output=True,
+                text=True,
+            )
+            return res.stdout.rstrip("\r\n") if res.returncode == 0 else None
+    except Exception:
+        pass
+    return None
+
+
+def set_secret(service: str, account: str, value: str) -> bool:
+    """Store a secret securely in the OS keychain (never falls back to plaintext files)."""
+    try:
+        if sys.platform == "darwin" and shutil.which("security"):
+            res = subprocess.run(
+                ["security", "add-generic-password", "-U", "-s", str(service), "-a", str(account), "-w", str(value)],
+                capture_output=True,
+                text=True,
+            )
+            return res.returncode == 0
+        if sys.platform.startswith("linux") and shutil.which("secret-tool"):
+            res = subprocess.run(
+                ["secret-tool", "store", f"--label={service}:{account}", "service", str(service), "account", str(account)],
+                input=str(value),
+                capture_output=True,
+                text=True,
+            )
+            return res.returncode == 0
+    except Exception:
+        pass
+    return False
+
+
+def delete_secret(service: str, account: str) -> bool:
+    """Delete a secret from the OS keychain."""
+    try:
+        if sys.platform == "darwin" and shutil.which("security"):
+            res = subprocess.run(
+                ["security", "delete-generic-password", "-s", str(service), "-a", str(account)],
+                capture_output=True,
+                text=True,
+            )
+            return res.returncode == 0
+        if sys.platform.startswith("linux") and shutil.which("secret-tool"):
+            res = subprocess.run(
+                ["secret-tool", "clear", "service", str(service), "account", str(account)],
+                capture_output=True,
+                text=True,
+            )
+            return res.returncode == 0
+    except Exception:
+        pass
+    return False
+
+
+class _SecretsNamespace:
+    is_available = staticmethod(is_keychain_available)
+    isAvailable = staticmethod(is_keychain_available)
+    get = staticmethod(get_secret)
+    set = staticmethod(set_secret)
+    delete = staticmethod(delete_secret)
+
+
+class _ClipboardNamespace:
+    write_text = staticmethod(copy_to_clipboard)
+    writeText = staticmethod(copy_to_clipboard)
+    read_text = staticmethod(read_clipboard_text)
+    readText = staticmethod(read_clipboard_text)
+    clear = staticmethod(clear_clipboard)
+    write_image = staticmethod(write_clipboard_image)
+    writeImage = staticmethod(write_clipboard_image)
+    read_image = staticmethod(read_clipboard_image)
+    readImage = staticmethod(read_clipboard_image)
+
+
+secrets = _SecretsNamespace()
+clipboard = _ClipboardNamespace()
+
+
+class PathWatcher:
+    """Polling stop-handle returned by `watch_path` and `watch_system_appearance`."""
+
+    def __init__(self, stop_event: threading.Event, thread: threading.Thread) -> None:
+        self._stop = stop_event
+        self._thread = thread
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    close = stop
+
+    @property
+    def active(self) -> bool:
+        return not self._stop.is_set() and self._thread.is_alive()
+
+    def __enter__(self) -> PathWatcher:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.stop()
+
+
+def _snapshot_path(target: Path) -> dict[str, float]:
+    snap: dict[str, float] = {}
+    if not target.exists():
+        return snap
+    if target.is_file():
+        try:
+            snap[str(target)] = target.stat().st_mtime
+        except OSError:
+            pass
+        return snap
+    try:
+        for child in target.iterdir():
+            try:
+                snap[str(child)] = child.stat().st_mtime
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return snap
+
+
+def watch_path(
+    target_path: str | Path,
+    callback: Callable[[str, str], Any],
+    interval_ms: int = 500,
+) -> PathWatcher:
+    """Watch a file or directory for create/modify/delete events (`callback(event_type, path)`)."""
+    target = expand_path(target_path)
+    stop_ev = threading.Event()
+    baseline = _snapshot_path(target)
+    interval_sec = max(0.05, float(interval_ms) / 1000.0)
+
+    def _poll() -> None:
+        nonlocal baseline
+        while not stop_ev.wait(interval_sec):
+            cur = _snapshot_path(target)
+            for p_str, mtime in cur.items():
+                if p_str not in baseline:
+                    try:
+                        callback("created", p_str)
+                    except Exception:
+                        pass
+                elif baseline[p_str] != mtime:
+                    try:
+                        callback("modified", p_str)
+                    except Exception:
+                        pass
+            for p_str in baseline:
+                if p_str not in cur:
+                    try:
+                        callback("deleted", p_str)
+                    except Exception:
+                        pass
+            baseline = cur
+
+    th = threading.Thread(target=_poll, daemon=True)
+    th.start()
+    return PathWatcher(stop_ev, th)
+
+
+def get_system_appearance() -> dict[str, Any]:
+    """Inspect OS dark/light mode and accent color (`{mode, is_dark, accent}`)."""
+    is_dark = True
+    accent = "#0a84ff"
+    try:
+        if sys.platform == "darwin":
+            res = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True, text=True)
+            is_dark = res.returncode == 0 and "dark" in res.stdout.lower()
+            acc = subprocess.run(["defaults", "read", "-g", "AppleAccentColor"], capture_output=True, text=True)
+            mac_accents = {
+                "-1": "#8e8e93",
+                "0": "#ff3b30",
+                "1": "#ff9500",
+                "2": "#ffcc00",
+                "3": "#28cd41",
+                "4": "#0a84ff",
+                "5": "#af52de",
+                "6": "#ff2d55",
+            }
+            if acc.returncode == 0:
+                accent = mac_accents.get(acc.stdout.strip(), accent)
+        elif os.name == "nt":
+            import winreg  # type: ignore
+
+            key = winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            )
+            val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            is_dark = int(val) == 0
+        else:
+            res = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"], capture_output=True, text=True)
+            if res.returncode == 0:
+                is_dark = "dark" in res.stdout.lower()
+    except Exception:
+        pass
+    return {"mode": "dark" if is_dark else "light", "is_dark": is_dark, "accent": accent}
+
+
+def watch_system_appearance(
+    callback: Callable[[dict[str, Any]], Any],
+    interval_ms: int = 2000,
+) -> PathWatcher:
+    """Poll OS dark/light mode changes and invoke `callback(appearance_dict)` when changed."""
+    stop_ev = threading.Event()
+    last = get_system_appearance()
+    interval_sec = max(0.2, float(interval_ms) / 1000.0)
+
+    def _poll() -> None:
+        nonlocal last
+        while not stop_ev.wait(interval_sec):
+            cur = get_system_appearance()
+            if cur != last:
+                last = cur
+                try:
+                    callback(cur)
+                except Exception:
+                    pass
+
+    th = threading.Thread(target=_poll, daemon=True)
+    th.start()
+    return PathWatcher(stop_ev, th)
+
+
+class SingleInstanceLock:
+    """Advisory single-instance lock handle (`acquired`, `release()`)."""
+
+    def __init__(self, acquired: bool, lock_path: Path, fh: Any = None) -> None:
+        self.acquired = acquired
+        self.lock_path = lock_path
+        self._fh = fh
+
+    def release(self) -> None:
+        if not self._fh:
+            return
+        fh = self._fh
+        self._fh = None
+        try:
+            if os.name == "nt":
+                import msvcrt  # type: ignore
+                try:
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                except OSError:
+                    pass
+            else:
+                import fcntl  # type: ignore
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass
+        finally:
+            try:
+                fh.close()
+            except Exception:
+                pass
+
+    close = release
+
+    def __enter__(self) -> SingleInstanceLock:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.release()
+
+
+def request_single_instance_lock(app_id: str) -> SingleInstanceLock:
+    """Acquire an OS advisory file lock scoped to `app_id` without deleting held locks on contention."""
+    lock_dir = get_app_state_dir(app_id)
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = lock_dir / "instance.lock"
+    fh = open(lock_path, "a+", encoding="utf-8")
+    try:
+        if os.name == "nt":
+            import msvcrt  # type: ignore
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                fh.close()
+                return SingleInstanceLock(False, lock_path, None)
+        else:
+            import fcntl  # type: ignore
+            try:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, OSError):
+                fh.close()
+                return SingleInstanceLock(False, lock_path, None)
+        fh.seek(0)
+        fh.truncate()
+        fh.write(f"{os.getpid()}\n")
+        fh.flush()
+        return SingleInstanceLock(True, lock_path, fh)
+    except Exception:
+        fh.close()
+        return SingleInstanceLock(False, lock_path, None)
+
+
+class SleepInhibitor:
+    """Handle for OS idle-sleep inhibition (`active`, `release()`, `stop()`)."""
+
+    def __init__(self, proc: subprocess.Popen[Any] | None = None) -> None:
+        self._proc = proc
+
+    @property
+    def active(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def release(self) -> None:
+        if self._proc is not None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    self._proc.kill()
+                except Exception:
+                    pass
+            self._proc = None
+
+    stop = release
+
+    def __enter__(self) -> SleepInhibitor:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.release()
+
+
+def prevent_sleep(reason: str = "py_simplegui active") -> SleepInhibitor:
+    """Prevent OS idle sleep until `.release()` / `.stop()` is called or process exits."""
+    try:
+        if sys.platform == "darwin" and shutil.which("caffeinate"):
+            proc = subprocess.Popen(["caffeinate", "-diu", "-w", str(os.getpid())])
+            return SleepInhibitor(proc)
+        if sys.platform.startswith("linux") and shutil.which("systemd-inhibit"):
+            proc = subprocess.Popen(
+                ["systemd-inhibit", "--what=idle", f"--why={reason}", "sleep", "infinity"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return SleepInhibitor(proc)
+    except Exception:
+        pass
+    return SleepInhibitor(None)
+
+
+def set_dock_badge(label: int | str | None = None) -> bool:
+    """Set the macOS Dock icon badge text (or clear with None/0/empty string)."""
+    badge = "" if label in (None, 0, "") else str(label)
+    if sys.platform == "darwin":
+        try:
+            from AppKit import NSApp  # type: ignore
+            if NSApp is not None:
+                tile = NSApp.dockTile()
+                tile.setBadgeLabel_(badge if badge else None)
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def pick_file(title: str = "Select File") -> str | None:
+    """Standalone OS file picker helper without requiring a window instance."""
+    if sys.platform == "darwin":
+        res = subprocess.run(
+            ["osascript", "-e", f'POSIX path of (choose file with prompt {json.dumps(title)})'],
+            capture_output=True,
+            text=True,
+        )
+        return res.stdout.strip() or None if res.returncode == 0 else None
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        val = filedialog.askopenfilename(title=title)
+        root.destroy()
+        return val or None
+    except Exception:
+        return None
+
+
+def pick_files(title: str = "Select Files") -> list[str]:
+    """Standalone OS multi-file picker helper."""
+    if sys.platform == "darwin":
+        script = (
+            f'set chosen to choose file with prompt {json.dumps(title)} with multiple selections allowed\n'
+            'set out to ""\n'
+            'repeat with f in chosen\n'
+            '  set out to out & POSIX path of f & linefeed\n'
+            'end repeat\n'
+            'return out'
+        )
+        res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+        if res.returncode == 0:
+            return [line.strip() for line in res.stdout.splitlines() if line.strip()]
+        return []
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        vals = filedialog.askopenfilenames(title=title)
+        root.destroy()
+        return list(vals)
+    except Exception:
+        return []
+
+
+def pick_folder(title: str = "Select Folder") -> str | None:
+    """Standalone OS folder picker helper."""
+    if sys.platform == "darwin":
+        res = subprocess.run(
+            ["osascript", "-e", f'POSIX path of (choose folder with prompt {json.dumps(title)})'],
+            capture_output=True,
+            text=True,
+        )
+        return res.stdout.strip() or None if res.returncode == 0 else None
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        val = filedialog.askdirectory(title=title)
+        root.destroy()
+        return val or None
+    except Exception:
+        return None
+
+
+def save_file_dialog(title: str = "Save File", default_name: str = "untitled.txt") -> str | None:
+    """Standalone OS save-file picker helper."""
+    if sys.platform == "darwin":
+        script = f'POSIX path of (choose file name with prompt {json.dumps(title)} default name {json.dumps(default_name)})'
+        res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+        return res.stdout.strip() or None if res.returncode == 0 else None
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        val = filedialog.asksaveasfilename(title=title, initialfile=default_name)
+        root.destroy()
+        return val or None
+    except Exception:
+        return None
+
+
 # camelCase parity aliases
 isScreenshotMode = is_screenshot_mode
 redactSystemInfo = redact_system_info
@@ -324,9 +956,30 @@ loadStateFromFile = load_state_from_file
 copyToClipboard = copy_to_clipboard
 readClipboardText = read_clipboard_text
 clearClipboard = clear_clipboard
+writeClipboardImage = write_clipboard_image
+readClipboardImage = read_clipboard_image
 openUrl = open_url
 openPath = open_path
 revealInFolder = reveal_in_folder
+openInTerminal = open_in_terminal
+openInEditor = open_in_editor
+moveToTrash = move_to_trash
+trashItem = move_to_trash
+send_notification = notify
 getDisplays = get_displays
 getPrimaryDisplay = get_primary_display
 getSystemPlaces = get_system_places
+isKeychainAvailable = is_keychain_available
+getSecret = get_secret
+setSecret = set_secret
+deleteSecret = delete_secret
+watchPath = watch_path
+getSystemAppearance = get_system_appearance
+watchSystemAppearance = watch_system_appearance
+requestSingleInstanceLock = request_single_instance_lock
+preventSleep = prevent_sleep
+setDockBadge = set_dock_badge
+pickFile = pick_file
+pickFiles = pick_files
+pickFolder = pick_folder
+saveFileDialog = save_file_dialog

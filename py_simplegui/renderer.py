@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any
 
+from .components import get_ui_client_html
 from .dialogs import DIALOG_CLIENT_HTML
 from .themes import (
     DEFAULT_FAVORITE_SIMPLEGUI_THEMES,
@@ -1059,6 +1060,23 @@ def generate_window_html(win: Any, *, hosted_mode: bool = False) -> str:
         for s in getattr(win, "custom_scripts", [])
     )
 
+    sgu_ids = [
+        str(c.get("id", ""))
+        for c in win.controls
+        if c.get("_sgu_component") or "data-sgu=" in str(c.get("text", ""))
+    ]
+    ui_client_block = ""
+    if sgu_ids:
+        ui_bridge_js = (
+            "(function(){var ids="
+            + _safe_json(sgu_ids)
+            + ';var kinds=["click","change","enter","select","close","open","confirm","cancel","finish","nodeClick","edgeClick","send","stop","crop"];'
+            + 'ids.forEach(function(cid){kinds.forEach(function(k){'
+            + 'if(!window["on_"+cid+"_"+k]){window["on_"+cid+"_"+k]=function(val){window.sgEmit&&window.sgEmit(cid,k,val);};}'
+            + "});});})();"
+        )
+        ui_client_block = f"<script>{ui_bridge_js}</script>\n{get_ui_client_html()}\n"
+
     color_scheme_css = "dark" if is_dark else "light"
     pad = int(getattr(win, "padding", 18))
     gap = int(getattr(win, "spacing", 12))
@@ -1075,12 +1093,28 @@ def generate_window_html(win: Any, *, hosted_mode: bool = False) -> str:
   color-scheme: {color_scheme_css};
   --bg: {_esc(bg)};
   --fg: {_esc(fg)};
+  --theme-fg: var(--fg);
+  --theme-muted: color-mix(in srgb, var(--fg) 62%, transparent);
   --accent: {_esc(accent)};
   --accent-2: {_esc(accent_2)};
   --accent-fg: {_esc(accent_fg)};
+  --btn-fg: var(--accent-fg);
   --card-bg: {_esc(card_bg)};
   --card-border: {_esc(card_border)};
   --input-bg: {_esc(input_bg)};
+  --input-border: var(--card-border);
+  --sg-hairline: var(--card-border);
+  --sg-hairline-strong: color-mix(in srgb, var(--fg) 22%, transparent);
+  --sg-radius-md: 8px;
+  --sg-radius-lg: 12px;
+  --sg-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.18);
+  --sg-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.22);
+  --sg-shadow-md: 0 6px 18px rgba(0, 0, 0, 0.28);
+  --sg-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.4);
+  --sg-focus-ring: 0 0 0 2px var(--accent);
+  --sg-focus-glow: 0 0 0 3px color-mix(in srgb, var(--accent) 28%, transparent);
+  --sg-specular-card: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --sg-specular-top: rgba(255, 255, 255, 0.08);
   --scrollbar-track: {_esc(sb_track)};
   --scrollbar-thumb: {_esc(sb_thumb)};
   accent-color: var(--accent);
@@ -1125,6 +1159,7 @@ html, body {{
 @media (max-width: 768px) {{
   .rad-grid-container {{ grid-template-columns: 1fr !important; }}
 }}
+.rad-grid-container > * {{ min-width: 0; }}
 .rad-card {{
   background: var(--card-bg);
   border: 1px solid var(--card-border);
@@ -1133,6 +1168,7 @@ html, body {{
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
 }}
 .rad-card-header {{
@@ -1465,6 +1501,30 @@ html, body {{
 .sg-tree-list {{ list-style: none; padding-left: 14px; margin: 2px 0; }}
 .sg-tree-node {{ background: transparent; border: 0; color: inherit; padding: 3px 6px; border-radius: 5px; cursor: pointer; }}
 .sg-tree-node:hover {{ background: rgba(128,128,128,0.12); }}
+.sg-wave {{ display: flex; align-items: flex-end; gap: 3px; height: 48px; padding: 6px 10px; border: 1px solid var(--card-border); border-radius: 8px; background: rgba(128,128,128,0.06); }}
+.sg-wave-bar {{ flex: 1 1 0; min-width: 3px; border-radius: 2px; background: var(--accent); opacity: 0.85; }}
+.sg-dropzone {{ border: 2px dashed var(--card-border); border-radius: 10px; padding: 18px; text-align: center; cursor: pointer; background: rgba(128,128,128,0.05); }}
+.sg-dropzone:hover {{ border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }}
+.sg-stars {{ display: inline-flex; gap: 4px; align-items: center; }}
+.sg-star-btn {{ background: transparent; border: 0; font-size: 20px; cursor: pointer; color: var(--fg); opacity: 0.4; padding: 0 2px; }}
+.sg-star-btn[data-active="true"] {{ color: #fbbf24; opacity: 1; }}
+.sg-chips {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }}
+.sg-chip-btn {{ border: 1px solid var(--card-border); background: rgba(128,128,128,0.1); color: var(--fg); border-radius: 999px; padding: 4px 11px; font-size: 12px; cursor: pointer; }}
+.sg-chip-btn[data-active="true"] {{ background: var(--accent); color: var(--accent-fg); border-color: transparent; }}
+.sg-tag-box {{ display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; border: 1px solid var(--card-border); border-radius: 8px; background: var(--input-bg); }}
+.sg-tag-pill {{ display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--fg); font-size: 12px; }}
+.sg-timeline {{ display: flex; flex-direction: column; gap: 8px; border-left: 2px solid var(--accent); padding-left: 12px; margin-left: 6px; max-height: 220px; overflow-y: auto; }}
+.sg-timeline-item {{ font-size: 12.5px; }}
+.sg-split {{ display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }}
+.sg-split-pane {{ border: 1px solid var(--card-border); border-radius: 8px; padding: 10px 12px; background: var(--card-bg); }}
+.sg-http-card {{ border: 1px solid var(--card-border); border-radius: 10px; padding: 10px 12px; background: var(--card-bg); display: flex; flex-direction: column; gap: 6px; }}
+.sg-profile-card {{ display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--card-border); border-radius: 10px; background: var(--card-bg); }}
+.sg-kbd {{ display: inline-block; padding: 2px 6px; border: 1px solid var(--card-border); border-radius: 5px; font-family: ui-monospace, monospace; font-size: 11px; background: rgba(128,128,128,0.14); }}
+.sg-modal-box {{ border: 1px solid var(--card-border); border-radius: 12px; padding: 14px; background: var(--card-bg); box-shadow: 0 12px 32px rgba(0,0,0,0.28); }}
+.sg-html-view {{ width: 100%; max-width: 100% !important; min-width: 0; box-sizing: border-box; }}
+.sg-html-view > .sgu, .sg-html-view .sgu-aid-card, .sg-html-view .sgu-gv-card {{ max-width: 100%; box-sizing: border-box; }}
+@keyframes sg-shake-anim {{ 0%,100% {{ transform: translateX(0); }} 20% {{ transform: translateX(-8px); }} 40% {{ transform: translateX(8px); }} 60% {{ transform: translateX(-5px); }} 80% {{ transform: translateX(5px); }} }}
+.sg-shake {{ animation: sg-shake-anim 0.36s ease; }}
 </style>
 </head>
 <body>
@@ -1641,10 +1701,13 @@ html, body {{
       root.style.colorScheme = t.is_dark ? "dark" : "light";
       root.style.setProperty("--bg", t.background_color);
       root.style.setProperty("--fg", t.font_color);
+      root.style.setProperty("--theme-fg", t.font_color);
       root.style.setProperty("--accent", t.accent_color);
       root.style.setProperty("--accent-2", t.secondary_accent || t.accent_color);
       root.style.setProperty("--card-bg", t.card_background);
       root.style.setProperty("--card-border", t.card_border);
+      root.style.setProperty("--input-border", t.card_border);
+      root.style.setProperty("--sg-hairline", t.card_border);
       root.style.setProperty("--input-bg", t.is_dark ? "rgba(15, 23, 42, 0.52)" : "#ffffff");
       var sem = t.semantic_palette || {{}};
       ["danger", "warning", "success", "info"].forEach(function(k) {{
@@ -1796,7 +1859,7 @@ html, body {{
   {(f"window.globalContextMenuItems = {_safe_json(win._global_context_menu_items)};" if getattr(win, "_global_context_menu_items", None) else "")}
 }})();
 </script>
-{custom_scripts_html}
+{ui_client_block}{custom_scripts_html}
 </body>
 </html>
 """

@@ -1,0 +1,41 @@
+# 📚 py_simplegui Documentation Hub
+
+Welcome to the official documentation for **`py_simplegui`** — the Python port of [`bun_rad_studio`](https://github.com/codecaine-zz/bun_rad_studio)'s **SimpleGUI** toolkit.
+
+Whether you are building your very first desktop window in Python or migrating an existing TypeScript app from Bun SimpleGUI, start here.
+
+---
+
+## 🧭 Choose Your Starting Point
+
+| If you are... | Start with | What you'll learn |
+| :--- | :--- | :--- |
+| **New to desktop GUIs or `py_simplegui`** | [🐣 Getting Started Guide](GETTING_STARTED.md) | Install, the 4 Golden Rules, 5-minute quick start, `snake_case` vs `camelCase`, and 3 progressive tutorials |
+| **Building forms, dashboards & layouts** | [🎛️ Controls & Layouts Guide](CONTROLS_AND_LAYOUTS.md) | Rows, grids, cards, tabs, `SimpleControlRef` chaining, and all 13 control categories |
+| **Wiring interactivity, dialogs & state** | [⚡ State, Events & Dialogs Guide](STATE_EVENTS_AND_DIALOGS.md) | Form accessors, reactive state, auto-save, events, menus, SweetAlert2 dialogs, timers & DX helpers |
+| **Customizing themes, OS tools & web hosting** | [🎨 Themes, System & Hosting Guide](THEMES_SYSTEM_AND_HOSTING.md) | 409 built-in themes, custom themes, OS utilities, `SCREENSHOT_MODE=1`, HTTP/SSE hosting, Visual Designer & CLI |
+| **Coming from Bun / TypeScript SimpleGUI** | [🔄 Bun → Python Parity Guide](BUN_TO_PYTHON_PARITY.md) | Side-by-side translation table and honest matrix of Full / Alias / Helper-Only / Not-Yet-Ported features |
+| **Looking for a quick recipe or fix** | [💡 Cheat Sheet & Cookbook](CHEATSHEET_AND_COOKBOOK.md) | 20 "How Do I...?" recipes, troubleshooting common pitfalls, and a complete Studio template |
+| **Looking up a signature fast** | [📘 Single-Page API Reference](API.md) | Condensed quick-reference index of windows, controls, state, dialogs, and Codecaine File Manager |
+
+---
+
+## 🚀 Included Examples & Interactive Demos
+
+Try the runnable examples right from your repository root:
+
+- [`examples/hello_simplegui.py`](../examples/hello_simplegui.py) — Minimal starter window.
+- [`demos/01_fluent_form_demo.py`](../demos/01_fluent_form_demo.py) — Fluent layout cards, form inputs, and theme-styled buttons.
+- [`demos/02_all_controls_showcase.py`](../demos/02_all_controls_showcase.py) — Interactive tour of standard, compound, and dashboard controls.
+- [`demos/03_ergonomics_and_state_demo.py`](../demos/03_ergonomics_and_state_demo.py) — Reactive state store, two-way `bind_state`, and form persistence.
+- [`demos/04_analytics_and_ai_studio.py`](../demos/04_analytics_and_ai_studio.py) — Charts, gauges, score cards, Kanban board, and AI chat thread.
+- [`demos/05_rad_visual_designer.py`](../demos/05_rad_visual_designer.py) — Launches the built-in Visual RAD Form Designer Studio.
+- [`applications/file_manager_studio.py`](../applications/file_manager_studio.py) — Complete Python port of Codecaine File Manager (desktop, `--browser`, or `--server` mode).
+
+```bash
+# Launch the Visual RAD Form Designer
+python3 -m py_simplegui designer
+
+# Or serve it in your browser (no native webview required)
+python3 -m py_simplegui designer --serve --port 8765
+```
