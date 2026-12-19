@@ -1101,9 +1101,13 @@ class SimpleDialogs:
     def toast(
         self,
         title_or_opts: str | dict[str, Any],
-        timer: int = 2600,
+        timer: int | str = 2600,
         icon: str | None = None,
     ) -> None:
+        if isinstance(timer, str):
+            if icon is None:
+                icon = timer
+            timer = 2600
         if isinstance(title_or_opts, dict):
             opts = {"toast": True, "position": "top-end", "timer": timer, **title_or_opts}
         else:

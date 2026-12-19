@@ -88,7 +88,8 @@ with win.row():
     win.add_badge_button("Alerts", badge_count=3, on_click=lambda w: w.toast("3 alerts"))
 
 win.add_split_button("Export", menu_items=["CSV", "JSON", "PDF"], on_click=lambda w: w.toast("Exporting..."))
-win.add_image_button("", caption="Launch", on_click=lambda w: w.toast("Image button clicked"))
+_ICON_SVG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230284c7'/%3E%3Cpath d='M9 7l8 5-8 5V7z' fill='%23fff'/%3E%3C/svg%3E"
+win.add_image_button(_ICON_SVG, caption="Launch", on_click=lambda w: w.toast("Image button clicked"))
 win.add_button_group(["Day", "Week", "Month"], on_click=lambda w, label: w.toast(label))
 win.add_quick_action_bar(["New", "Open", "Save", "Run"], on_select=lambda w, act: w.toast(act))
 win.add_floating_toolbar(["Select", "Pen", "Text", "Zoom"], on_select=lambda w, tool: w.toast(tool))
@@ -282,8 +283,9 @@ win.add_code_studio("Snippet", 'x = [i * 2 for i in range(5)]', language="python
 win.add_diff_view("timeout = 30\nretries = 1", "timeout = 60\nretries = 3")
 win.add_markdown_view("md_demo", "### Release Notes\n- Added **copy-paste** examples\n- Fast `RAD` workflow")
 win.add_html_view("hv_demo", "<div style='padding:8px'><b>Custom HTML Block</b></div>")
-win.add_image("https://via.placeholder.com/160x100", width=160, height=100)
-win.add_image_gallery(["https://via.placeholder.com/160x100", "https://via.placeholder.com/160x100"])
+_SAMPLE_IMG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='200' viewBox='0 0 320 200'%3E%3Crect width='320' height='200' rx='12' fill='%230284c7'/%3E%3Ctext x='160' y='108' text-anchor='middle' font-family='sans-serif' font-size='22' fill='%23fff'%3ESample%3C/text%3E%3C/svg%3E"
+win.add_image(_SAMPLE_IMG, width=160, height=100)
+win.add_image_gallery([_SAMPLE_IMG, _SAMPLE_IMG])
 win.add_carousel(["Slide 1", "Slide 2", "Slide 3"])
 win.add_media_player("", title="Sample Track")
 win.add_audio_waveform("audio_wave", bars=32)
@@ -395,7 +397,9 @@ win.statistic("Active Users", "1,482", trend="+18%")
 win.countdown("Release Window")
 win.watermark("CONFIDENTIAL", "Internal preview")
 win.masonry(["Card A", "Card B", "Card C"])
-win.image_compare("", "")
+_BEFORE_IMG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180' viewBox='0 0 320 180'%3E%3Crect width='320' height='180' fill='%23334155'/%3E%3Ctext x='160' y='96' text-anchor='middle' font-family='sans-serif' font-size='20' fill='%23fff'%3EBefore%3C/text%3E%3C/svg%3E"
+_AFTER_IMG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180' viewBox='0 0 320 180'%3E%3Crect width='320' height='180' fill='%230f766e'/%3E%3Ctext x='160' y='96' text-anchor='middle' font-family='sans-serif' font-size='20' fill='%23fff'%3EAfter%3C/text%3E%3C/svg%3E"
+win.image_compare(_BEFORE_IMG, _AFTER_IMG)
 win.marquee(["Build Passed", "Zero Errors", "409 Themes"])
 win.typography("h6", "Typography Variant")
 win.chips(["Python 3.13", "pywebview", "RAD"])
@@ -414,14 +418,18 @@ win.backdrop(id="bd_main")
 win.popover("More Info", content="Quick details popover")
 win.hover_card("Hover Details", content="Appears on hover")
 win.popconfirm("Delete", "Delete this item?")
-win.tour([{"target": "#btn_deploy", "title": "Deploy", "content": "Click to deploy"}], id="tour_main")
+win.tour(
+    [{"target": "#btn_deploy", "title": "Deploy", "text": "Click to deploy"}],
+    id="tour_main",
+    trigger="Start Tour",
+)
 win.add_modal("mdl_demo", "Confirm Action", "Proceed with update?")
 
 # Advanced Inputs
 win.autocomplete(["Apple", "Banana", "Cherry"])
 win.cascader([{"label": "US", "children": [{"label": "TX"}, {"label": "CA"}]}])
 win.tree_select([{"label": "Root", "children": [{"label": "Child"}]}])
-win.mentions(["@alex", "@jordan", "@taylor"])
+win.mentions(["alex", "jordan", "taylor"])
 win.signature_pad(height=140)
 win.rich_text(height=160)
 
@@ -438,8 +446,13 @@ win.node_graph(
 )
 win.cron_builder("*/15 * * * *")
 win.hex_viewer(b"py_simplegui")
-win.gantt_timeline([{"name": "Design", "start": 0, "end": 3}, {"name": "Build", "start": 2, "end": 7}])
-win.image_cropper("", height=160)
+win.gantt_timeline(
+    [
+        {"label": "Design", "start": "2026-12-18", "end": "2026-12-20"},
+        {"label": "Build", "start": "2026-12-20", "end": "2026-12-24"},
+    ]
+)
+win.image_cropper(_BEFORE_IMG, height=160)
 win.mic_recorder()
 ```
 

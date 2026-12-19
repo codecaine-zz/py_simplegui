@@ -134,6 +134,13 @@ def _common_attrs(c: dict[str, Any], extra_cls: str = "") -> str:
     return " ".join(attrs)
 
 
+def _fmt_md_inline(raw: str) -> str:
+    txt = _esc(raw)
+    txt = re.sub(r"`([^`]+)`", r"<code>\1</code>", txt)
+    txt = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", txt)
+    return txt
+
+
 def _render_simple_markdown(md: str) -> str:
     lines = str(md or "").splitlines()
     out: list[str] = []
@@ -159,22 +166,22 @@ def _render_simple_markdown(md: str) -> str:
             if in_list:
                 out.append("</ul>")
                 in_list = False
-            out.append(f"<h3>{_esc(s[4:])}</h3>")
+            out.append(f"<h3>{_fmt_md_inline(s[4:])}</h3>")
         elif s.startswith("## "):
             if in_list:
                 out.append("</ul>")
                 in_list = False
-            out.append(f"<h2>{_esc(s[3:])}</h2>")
+            out.append(f"<h2>{_fmt_md_inline(s[3:])}</h2>")
         elif s.startswith("# "):
             if in_list:
                 out.append("</ul>")
                 in_list = False
-            out.append(f"<h1>{_esc(s[2:])}</h1>")
+            out.append(f"<h1>{_fmt_md_inline(s[2:])}</h1>")
         elif s.startswith("- ") or s.startswith("* "):
             if not in_list:
                 out.append("<ul>")
                 in_list = True
-            out.append(f"<li>{_esc(s[2:])}</li>")
+            out.append(f"<li>{_fmt_md_inline(s[2:])}</li>")
         elif s == "":
             if in_list:
                 out.append("</ul>")
@@ -183,10 +190,7 @@ def _render_simple_markdown(md: str) -> str:
             if in_list:
                 out.append("</ul>")
                 in_list = False
-            txt = _esc(line)
-            txt = re.sub(r"`([^`]+)`", r"<code>\1</code>", txt)
-            txt = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", txt)
-            out.append(f"<p>{txt}</p>")
+            out.append(f"<p>{_fmt_md_inline(line)}</p>")
     if in_list:
         out.append("</ul>")
     if in_code:
@@ -341,13 +345,15 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         )
 
     if t == "image_button":
-        src = _safe_href(c.get("src", "")) if str(c.get("src", "")).strip().lower().startswith(("http://", "https://", "javascript:", "vbscript:")) else _esc(c.get("src", ""))
+        raw_src = str(c.get("src", "") or "").strip()
+        src = _safe_href(raw_src) if raw_src.lower().startswith(("http://", "https://", "javascript:", "vbscript:")) else _esc(raw_src)
         raw_cap = c.get("caption", text)
         cap = _esc(raw_cap)
+        img_html = f'<img src="{src}" alt="" class="sg-img-btn-icon">' if src else ""
         return (
             f'<button type="button" {a("sg-btn sg-img-btn")} style="{style}" '
             f'onclick="window.sgEmit({jcid},\'click\',{_js_str(raw_cap)})">'
-            f'<img src="{src}" alt="{cap}" class="sg-img-btn-icon"><span>{cap}</span></button>'
+            f'{img_html}<span>{cap}</span></button>'
         )
 
     if t in ("button_group", "quick_action_bar", "floating_toolbar", "action_row"):
@@ -719,7 +725,7 @@ def _render_control(c: dict[str, Any], theme: dict[str, Any]) -> str:
         items = c.get("items") or []
         btns = "".join(
             f'<button type="button" class="sg-nav-rail-item" onclick="window.sgEmit({jcid},\'click\',{_js_str(it.get("label") if isinstance(it, dict) else it)})">'
-            f'<span>{_esc(it.get("icon","•") if isinstance(it, dict) else "•")}</span>'
+            f'<span>{_esc(it.get("icon","•") if isinstance(it, dict) else "•")}</span> '
             f'<span>{_esc(it.get("label","") if isinstance(it, dict) else it)}</span></button>'
             for it in items
         )
@@ -1356,7 +1362,42 @@ html, body {{
 .sg-step-btn {{ width: 28px; height: 30px; border: 0; background: transparent; color: inherit; cursor: pointer; font-weight: 700; }}
 .sg-step-btn:hover {{ background: rgba(128,128,128,0.16); }}
 .sg-stepper-input {{ width: 64px; border: 0; background: transparent; color: inherit; text-align: center; font-size: 13px; }}
-.sg-progress-wrap {{ display: flex; align-items: center; gap: 8px; flex: 1 1 180px; }}
+.sg-progress-wrap {{ display: flex; align-items: center; gap: 8px; flex: 0 0 auto; width: 100%; min-width: 180px; }}
+.rad-row > .sg-progress-wrap {{ flex: 1 1 180px; width: auto; }}
+.sg-inline-edit {{
+  background: var(--input-bg);
+  color: var(--fg);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  padding: 5px 9px;
+  font-size: 13px;
+  font-family: inherit;
+}}
+.sg-inline-edit:focus {{
+  outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: 1px;
+}}
+.sg-nav-rail {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}}
+.sg-nav-rail-item {{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--card-border);
+  background: rgba(128,128,128,0.08);
+  color: var(--fg);
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+}}
+.sg-nav-rail-item:hover {{ background: rgba(128,128,128,0.16); }}
+.sg-img-btn-icon {{ width: 18px; height: 18px; object-fit: contain; border-radius: 3px; }}
 .sg-progress {{ flex: 1 1 auto; height: 10px; }}
 .sg-progress-pct {{ font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }}
 .sg-badge {{
@@ -1771,8 +1812,8 @@ html, body {{
     activateTab: function(tabsId, idx) {{
       var root = document.getElementById(tabsId);
       if (!root) return;
-      var btns = root.querySelectorAll('[role="tab"]');
-      var panels = root.querySelectorAll('[role="tabpanel"]');
+      var btns = Array.from(root.querySelectorAll('[role="tab"]')).filter(function(el) {{ return el.closest(".sg-tabs") === root; }});
+      var panels = Array.from(root.querySelectorAll('[role="tabpanel"]')).filter(function(el) {{ return el.closest(".sg-tabs") === root; }});
       btns.forEach(function(b, i) {{ b.setAttribute("aria-selected", i === idx ? "true" : "false"); }});
       panels.forEach(function(p, i) {{
         if (i === idx) {{ p.removeAttribute("hidden"); p.setAttribute("tabindex", "0"); }}

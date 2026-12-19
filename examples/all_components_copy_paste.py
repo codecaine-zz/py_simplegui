@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import struct
 import sys
+import zlib
 from pathlib import Path
 
 _REPO_ROOT = str(Path(__file__).resolve().parent.parent)
@@ -10,6 +13,48 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from py_simplegui import SimpleWindow, create_window
+
+_SVG_ICON = (
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E"
+    "%3Crect width='24' height='24' rx='6' fill='%230284c7'/%3E"
+    "%3Cpath d='M9 7l8 5-8 5V7z' fill='%23ffffff'/%3E%3C/svg%3E"
+)
+_SVG_SAMPLE = (
+    "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='200' viewBox='0 0 320 200'%3E"
+    "%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E"
+    "%3Cstop offset='0%25' stop-color='%230ea5e9'/%3E%3Cstop offset='100%25' stop-color='%236366f1'/%3E"
+    "%3C/linearGradient%3E%3C/defs%3E%3Crect width='320' height='200' rx='12' fill='url(%23g)'/%3E"
+    "%3Ctext x='160' y='108' text-anchor='middle' font-family='sans-serif' font-size='22' font-weight='700' fill='%23ffffff'%3Epy_simplegui%3C/text%3E%3C/svg%3E"
+)
+def _make_png_data_uri(
+    width: int,
+    height: int,
+    rgb_start: tuple[int, int, int],
+    rgb_end: tuple[int, int, int],
+) -> str:
+    """Create a tiny self-contained base64 PNG data URI accepted by SimpleUI safeSrc()."""
+    rows: list[bytes] = []
+    denom = max(1, width - 1)
+    for _ in range(height):
+        row = bytearray([0])
+        for x in range(width):
+            t = x / denom
+            row.append(int(rgb_start[0] * (1.0 - t) + rgb_end[0] * t))
+            row.append(int(rgb_start[1] * (1.0 - t) + rgb_end[1] * t))
+            row.append(int(rgb_start[2] * (1.0 - t) + rgb_end[2] * t))
+        rows.append(bytes(row))
+    raw = b"".join(rows)
+
+    def _chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", zlib.compress(raw, 9)) + _chunk(b"IEND", b"")
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+
+_PNG_BEFORE = _make_png_data_uri(240, 140, (51, 65, 85), (100, 116, 139))
+_PNG_AFTER = _make_png_data_uri(240, 140, (14, 165, 233), (16, 185, 129))
 
 
 def create_all_components_window() -> SimpleWindow:
@@ -57,7 +102,7 @@ def create_all_components_window() -> SimpleWindow:
                         win.add_help_button("Open documentation", on_click=lambda w: w.info("Help", "RAD quick reference"))
                         win.add_badge_button("Alerts", badge_count=3, on_click=lambda w: w.toast("3 alerts"))
                     win.add_split_button("Export", menu_items=["CSV", "JSON", "PDF"])
-                    win.add_image_button("", caption="Launch")
+                    win.add_image_button(_SVG_ICON, caption="Launch")
                     win.add_button_group(["Day", "Week", "Month"], on_click=lambda w, label: w.toast(label))
                     win.add_quick_action_bar(["New", "Open", "Save", "Run"])
                     win.add_floating_toolbar(["Select", "Pen", "Text", "Zoom"])
@@ -213,8 +258,8 @@ def create_all_components_window() -> SimpleWindow:
                     win.add_diff_view("timeout = 30", "timeout = 60")
                     win.add_markdown_view("md_demo", "### Release Notes\n- Ready to **copy & paste**")
                     win.add_html_view("hv_demo", "<div><b>Custom HTML Block</b></div>")
-                    win.add_image("https://via.placeholder.com/160x100", width=160, height=100)
-                    win.add_image_gallery(["https://via.placeholder.com/160x100"])
+                    win.add_image(_SVG_SAMPLE, width=160, height=100)
+                    win.add_image_gallery([_SVG_SAMPLE, _PNG_AFTER])
                     win.add_carousel(["Slide 1", "Slide 2"])
                     win.add_media_player("", title="Sample Track")
                     win.add_audio_waveform("audio_wave", bars=24)
@@ -261,7 +306,7 @@ def create_all_components_window() -> SimpleWindow:
                     win.countdown("Release Window")
                     win.watermark("CONFIDENTIAL", "Internal preview")
                     win.masonry(["Card A", "Card B"])
-                    win.image_compare("", "")
+                    win.image_compare(_PNG_BEFORE, _PNG_AFTER)
                     win.marquee(["Build Passed", "Zero Errors"])
                     win.typography("h6", "Typography Variant")
                     win.chips(["Python 3.13", "pywebview", "RAD"])
@@ -279,12 +324,16 @@ def create_all_components_window() -> SimpleWindow:
                     win.popover("More Info", content="Quick details popover")
                     win.hover_card("Hover Details", content="Appears on hover")
                     win.popconfirm("Delete", "Delete this item?")
-                    win.tour([{"target": "#btn_deploy", "title": "Deploy", "content": "Click to deploy"}], id="tour_main")
+                    win.tour(
+                        [{"target": "#btn_deploy", "title": "Deploy", "text": "Click to deploy"}],
+                        id="tour_main",
+                        trigger="Start Tour",
+                    )
                     win.add_modal("mdl_demo", "Confirm Action", "Proceed with update?")
                     win.autocomplete(["Apple", "Banana", "Cherry"])
                     win.cascader([{"label": "US", "children": [{"label": "TX"}]}])
                     win.tree_select([{"label": "Root", "children": [{"label": "Child"}]}])
-                    win.mentions(["@alex", "@jordan"])
+                    win.mentions(["alex", "jordan"])
                     win.signature_pad(height=120)
                     win.rich_text(height=120)
                     win.query_builder(["status", "region"])
@@ -296,8 +345,13 @@ def create_all_components_window() -> SimpleWindow:
                     )
                     win.cron_builder("*/15 * * * *")
                     win.hex_viewer(b"py_simplegui")
-                    win.gantt_timeline([{"name": "Design", "start": 0, "end": 3}])
-                    win.image_cropper("", height=120)
+                    win.gantt_timeline(
+                        [
+                            {"label": "Design", "start": "2026-12-18", "end": "2026-12-20"},
+                            {"label": "Build", "start": "2026-12-20", "end": "2026-12-24"},
+                        ]
+                    )
+                    win.image_cropper(_PNG_AFTER, height=140)
                     win.mic_recorder()
 
     win.add_status_bar("All component examples loaded cleanly")

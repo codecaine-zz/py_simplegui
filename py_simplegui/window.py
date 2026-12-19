@@ -512,7 +512,20 @@ class SimpleWindow(_SimpleWindowParityMixin):
             self.form_values_store.setdefault(cid, spec["value"])
         elif "checked" in spec:
             self.form_values_store.setdefault(cid, bool(spec["checked"]))
-        return SimpleControlRef(self, spec)
+        ref = SimpleControlRef(self, spec)
+        for key, binder in (
+            ("on_click", ref.on_click),
+            ("onClick", ref.on_click),
+            ("on_change", ref.on_change),
+            ("onChange", ref.on_change),
+            ("on_enter", ref.on_enter),
+            ("onEnter", ref.on_enter),
+        ):
+            cb = spec.get(key)
+            if callable(cb):
+                spec.pop(key, None)
+                binder(cb)
+        return ref
 
     def _rename_control_id(self, old_id: str, new_id: str, spec: dict[str, Any]) -> None:
         if old_id in self._control_index:
@@ -1996,7 +2009,11 @@ class SimpleWindow(_SimpleWindowParityMixin):
     def queue_dialogs(self, steps: list[dict[str, Any]], callback: Callable[[list[DialogResult]], Any] | None = None) -> list[DialogResult]:
         return self.dialogs.queue_dialogs(steps, callback=callback)
 
-    def toast(self, title_or_opts: str | dict[str, Any], timer: int = 2600, icon: str | None = None) -> None:
+    def toast(self, title_or_opts: str | dict[str, Any], timer: int | str = 2600, icon: str | None = None) -> None:
+        if isinstance(timer, str):
+            if icon is None:
+                icon = timer
+            timer = 2600
         self.dialogs.toast(title_or_opts, timer=timer, icon=icon)
 
     def show_loading(self, title: str = "Loading...", text: str = "") -> None:

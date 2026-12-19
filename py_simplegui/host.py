@@ -15,6 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import socketserver
 from typing import Any, Callable
 
+from .themes import get_theme
+
 MAX_HOST_MESSAGE: int = 8 * 1024 * 1024
 
 _HOST_RE = re.compile(r"^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?$", re.IGNORECASE)
@@ -283,7 +285,7 @@ class BrowserHostServer:
                         if demo_flag:
                             os.environ["SCREENSHOT_MODE"] = "1"
                         if theme_override:
-                            parent.window.set_theme(theme_override, persist=False)
+                            parent.window.theme = get_theme(theme_override)["key"]
                         html_str = parent.window.generate_html(hosted_mode=True, host_token=parent.token)
                     finally:
                         if demo_flag:

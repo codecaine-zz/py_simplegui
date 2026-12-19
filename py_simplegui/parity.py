@@ -219,12 +219,18 @@ class _SimpleWindowParityMixin:
     add_backdrop = backdrop
 
     def popover(self, label: str = "Details", opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        return self.ui("popover", {"label": label, **(opts or {})}, **kwargs)
+        merged = {"label": label, **(opts or {}), **kwargs}
+        if "content" in merged and not merged.get("text"):
+            merged["text"] = merged.pop("content")
+        return self.ui("popover", merged)
 
     add_popover = popover
 
     def hover_card(self, label: str = "Details", opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        return self.ui("popover", {"label": label, "trigger": "hover", "variant": "text", **(opts or {})}, **kwargs)
+        merged = {"label": label, "trigger": "hover", "variant": "text", **(opts or {}), **kwargs}
+        if "content" in merged and not merged.get("text"):
+            merged["text"] = merged.pop("content")
+        return self.ui("popover", merged)
 
     add_hover_card = hover_card
 
@@ -234,7 +240,16 @@ class _SimpleWindowParityMixin:
     add_popconfirm = popconfirm
 
     def tour(self, steps: list[dict[str, Any]] | None = None, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        return self.ui("tour", {"steps": list(steps or []), **(opts or {})}, **kwargs)
+        norm_steps: list[dict[str, Any]] = []
+        for s in (steps or []):
+            if isinstance(s, dict):
+                sd = dict(s)
+                if "content" in sd and not sd.get("text"):
+                    sd["text"] = sd.pop("content")
+                norm_steps.append(sd)
+            else:
+                norm_steps.append(s)
+        return self.ui("tour", {"steps": norm_steps, **(opts or {})}, **kwargs)
 
     add_tour = tour
 
@@ -254,7 +269,20 @@ class _SimpleWindowParityMixin:
     add_tree_select = tree_select
 
     def mentions(self, options: list[Any] | None = None, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        return self.ui("mentions", {"options": list(options or []), **(opts or {})}, **kwargs)
+        merged_opts = {**(opts or {}), **kwargs}
+        trig = str(merged_opts.get("trigger", "@") or "@")
+        norm_opts: list[Any] = []
+        for o in (options or []):
+            if isinstance(o, str):
+                norm_opts.append(o[len(trig):] if o.startswith(trig) else o)
+            elif isinstance(o, dict):
+                od = dict(o)
+                if isinstance(od.get("label"), str) and od["label"].startswith(trig):
+                    od["label"] = od["label"][len(trig):]
+                norm_opts.append(od)
+            else:
+                norm_opts.append(o)
+        return self.ui("mentions", {"options": norm_opts, **merged_opts})
 
     add_mentions = mentions
 
@@ -367,7 +395,16 @@ class _SimpleWindowParityMixin:
     add_hex_viewer = hex_viewer
 
     def gantt_timeline(self, tasks: list[dict[str, Any]] | None = None, opts: dict[str, Any] | None = None, **kwargs: Any) -> SimpleControlRef:
-        return self.ui("ganttTimeline", {"tasks": list(tasks or []), **(opts or {})}, **kwargs)
+        norm_tasks: list[dict[str, Any]] = []
+        for t in (tasks or []):
+            if isinstance(t, dict):
+                td = dict(t)
+                if "name" in td and not td.get("label"):
+                    td["label"] = td.pop("name")
+                norm_tasks.append(td)
+            else:
+                norm_tasks.append(t)
+        return self.ui("ganttTimeline", {"tasks": norm_tasks, **(opts or {})}, **kwargs)
 
     add_gantt_timeline = gantt_timeline
 
