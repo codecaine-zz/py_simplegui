@@ -2,17 +2,103 @@
 
 from __future__ import annotations
 
+import asyncio
+import difflib
+import inspect
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
+import threading
 import time
+import traceback
+import zipapp
+from pathlib import Path
 from typing import Any, Callable, Sequence
 
 from .ansi import Ansi
+from .client import BackendClient, createApiClient
+from .config import ConfigStore
+from .logger import Logger
 from .pipeline import Pipeline
-from .types import AlertKind, FlagOption, LogLevel, TaskStatus, TreeNode
+from .prompts import Prompts
+from .redis_client import NamespacedRedis
+from .sys_utils import Sys
+from .types import AlertKind, FilePickerOptions, FlagOption, FormField, LogLevel, PathMode, TaskStatus, TreeNode
+
+
+class _SpinnerHandle:
+    """Animated terminal spinner on TTY, clean single-line status on non-TTY."""
+
+    _FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+
+    def __init__(self, text: str, no_color: bool = False) -> None:
+        self.text = str(text)
+        self.no_color = no_color
+        self._stop_ev = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._active = True
+        if sys.stdout.isatty():
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        idx = 0
+        while not self._stop_ev.is_set():
+            frame = self._FRAMES[idx % len(self._FRAMES)]
+            prefix = frame if self.no_color else Ansi.cyan(frame)
+            sys.stdout.write(f"\r\x1b[2K{prefix} {self.text}")
+            sys.stdout.flush()
+            idx += 1
+            time.sleep(0.08)
+
+    def update(self, text: str) -> "_SpinnerHandle":
+        self.text = str(text)
+        return self
+
+    def _finish(self, symbol: str, text: str | None = None) -> None:
+        if not self._active:
+            return
+        self._active = False
+        self._stop_ev.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.3)
+        msg = self.text if text is None else str(text)
+        if sys.stdout.isatty():
+            sys.stdout.write(f"\r\x1b[2K{symbol} {msg}\n")
+            sys.stdout.flush()
+        else:
+            print(f"{symbol} {msg}")
+
+    def succeed(self, text: str | None = None) -> None:
+        sym = "[OK]" if self.no_color else Ansi.green("✓")
+        self._finish(sym, text)
+
+    def fail(self, text: str | None = None) -> None:
+        sym = "[FAILED]" if self.no_color else Ansi.red("✖")
+        self._finish(sym, text)
+
+    def stop(self) -> None:
+        if not self._active:
+            return
+        self._active = False
+        self._stop_ev.set()
+        if self._thread is not None:
+            self._thread.join(timeout=0.3)
+        if sys.stdout.isatty():
+            sys.stdout.write("\r\x1b[2K")
+            sys.stdout.flush()
+
+    def __enter__(self) -> "_SpinnerHandle":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, *_: Any) -> None:
+        if exc_type is not None:
+            self.fail(f"{self.text}: {exc}")
+        else:
+            self.succeed()
 
 _TRUE_RE = re.compile(r"^(true|1|yes|on)$", re.IGNORECASE)
 _JSON_TOKEN_RE = re.compile(
@@ -63,6 +149,10 @@ class SimpleCLI:
         self._pos_args: list[str] = []
         self._subcommand_dispatch: tuple[str, list[str]] | None = None
         self._bench_start: float = time.perf_counter()
+        self._state: dict[str, str] = {}
+        self.logger: Logger = Logger(level=self.log_level, no_color=self.no_color)
+        self._config_store: ConfigStore | None = None
+        self._default_api_client: BackendClient | None = None
 
     # ------------------------------------------------------------------
     # Factories
@@ -119,12 +209,14 @@ class SimpleCLI:
         self.debug_mode = bool(debug)
         if self.debug_mode:
             self.log_level = LogLevel.DEBUG
+            self.logger.setLevel(LogLevel.DEBUG)
         return self
 
     set_debug = setDebug
 
     def setNoColor(self, no_color: bool) -> "SimpleCLI":
         self.no_color = bool(no_color)
+        self.logger.setNoColor(self.no_color)
         return self
 
     set_no_color = setNoColor
@@ -133,9 +225,23 @@ class SimpleCLI:
         self.silent_mode = bool(silent)
         if self.silent_mode:
             self.log_level = LogLevel.SILENT
+            self.logger.setLevel(LogLevel.SILENT)
         return self
 
     set_silent = setSilent
+
+    def setLogLevel(self, level: LogLevel | str) -> "SimpleCLI":
+        self.logger.setLevel(level)
+        self.log_level = self.logger.getLevel()
+        return self
+
+    set_log_level = setLogLevel
+
+    def setLogFile(self, file_path: str | None) -> "SimpleCLI":
+        self.logger.setLogFile(file_path)
+        return self
+
+    set_log_file = setLogFile
 
     # ------------------------------------------------------------------
     # Flag registration
@@ -224,6 +330,11 @@ class SimpleCLI:
 
     get_all_flags = getAllFlags
 
+    def getSubcommands(self) -> dict[str, "SimpleCLI"]:
+        return dict(self._subcommands)
+
+    get_subcommands = getSubcommands
+
     def suggestMatch(self, raw_input: str, choices: Sequence[str], max_distance: int = 3) -> str | None:
         best: str | None = None
         min_dist = 10**9
@@ -307,6 +418,26 @@ class SimpleCLI:
             or ("-v" in root_meta_scan and "v" not in short_to_name)
         ):
             print(f"{self.app_name} version {self.version}")
+            return False
+
+        # Built-in --completion <shell> and `completion <shell>` support
+        if "--completion" in root_meta_scan and "completion" not in self._flags_def:
+            idx_c = root_meta_scan.index("--completion")
+            shell = root_meta_scan[idx_c + 1] if idx_c + 1 < len(root_meta_scan) else "zsh"
+            print(self.generateCompletions(shell))
+            return False
+        for tok in root_meta_scan:
+            if tok.startswith("--completion=") and "completion" not in self._flags_def:
+                print(self.generateCompletions(tok.split("=", 1)[1] or "zsh"))
+                return False
+        if (
+            args
+            and args[0] == "completion"
+            and "completion" not in self._subcommands
+            and len(args) <= 2
+        ):
+            shell = args[1] if len(args) >= 2 else "zsh"
+            print(self.generateCompletions(shell))
             return False
 
         i = 0
@@ -1014,3 +1145,605 @@ class SimpleCLI:
             self.printKv(data)
         else:
             self.println(str(data))
+
+    # ------------------------------------------------------------------
+    # Full Bun SimpleCLI Parity: Execution, Errors, Styling, Widgets,
+    # Prompts, State, Config, Redis, HTTP Client, Docs, Completions, zipapp
+    # ------------------------------------------------------------------
+
+    def run(self, raw_args: Sequence[str] | None = None) -> bool:
+        args = list(raw_args) if raw_args is not None else sys.argv[1:]
+        if not self.parseArgs(args):
+            return False
+        if self._subcommand_dispatch is not None:
+            sub_name, rest = self._subcommand_dispatch
+            sub = self._subcommands.get(sub_name)
+            if sub is not None:
+                return sub.run(rest)
+        if self._action_handler is not None:
+            res = self._action_handler(self.getAllFlags(), self.getPositionalArgs())
+            if inspect.isawaitable(res):
+                asyncio.run(res)
+        return True
+
+    def formatError(self, err: BaseException | object) -> str:
+        if isinstance(err, BaseException):
+            head = f"{type(err).__name__}: {err}"
+            if self.debug_mode:
+                tb = "".join(traceback.format_exception(type(err), err, err.__traceback__)).rstrip()
+                return self.red(tb) if not self.no_color else tb
+            return self.red(f"✖ {head}") if not self.no_color else f"[ERROR] {head}"
+        msg = str(err)
+        return self.red(f"✖ {msg}") if not self.no_color else f"[ERROR] {msg}"
+
+    format_error = formatError
+
+    def handleErrors(self) -> "SimpleCLI":
+        prev = sys.excepthook
+
+        def _hook(exc_type: type[BaseException], exc_val: BaseException, exc_tb: Any) -> None:
+            if issubclass(exc_type, KeyboardInterrupt):
+                print("\nCancelled.", file=sys.stderr)
+                return
+            if self.debug_mode:
+                prev(exc_type, exc_val, exc_tb)
+                return
+            print(self.formatError(exc_val), file=sys.stderr)
+
+        sys.excepthook = _hook
+        return self
+
+    handle_errors = handleErrors
+
+    def print(self, msg: object = "", end: str = "") -> None:
+        sys.stdout.write(f"{msg}{end}")
+        sys.stdout.flush()
+
+    def italic(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.italic(msg)
+
+    def underline(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.underline(msg)
+
+    def inverse(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.inverse(msg)
+
+    def strike(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.strike(msg)
+
+    def black(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.black(msg)
+
+    def blue(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.blue(msg)
+
+    def white(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.white(msg)
+
+    def gray(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.gray(msg)
+
+    def brightRed(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.brightRed(msg)
+
+    bright_red = brightRed
+
+    def brightGreen(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.brightGreen(msg)
+
+    bright_green = brightGreen
+
+    def brightYellow(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.brightYellow(msg)
+
+    bright_yellow = brightYellow
+
+    def brightBlue(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.brightBlue(msg)
+
+    bright_blue = brightBlue
+
+    def brightMagenta(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.brightMagenta(msg)
+
+    bright_magenta = brightMagenta
+
+    def brightCyan(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.brightCyan(msg)
+
+    bright_cyan = brightCyan
+
+    def brightWhite(self, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.brightWhite(msg)
+
+    bright_white = brightWhite
+
+    def rgb(self, r: int, g: int, b: int, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.rgb(r, g, b, msg)
+
+    def hex(self, hex_color: str, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.hex(hex_color, msg)
+
+    def hsl(self, h: float, s: float, l: float, msg: object) -> str:
+        return str(msg) if self.no_color else Ansi.hsl(h, s, l, msg)
+
+    def trace(self, msg: object, *args: Any) -> None:
+        self.logger.trace(msg, *args)
+
+    def debug(self, msg: object, *args: Any) -> None:
+        self.logger.debug(msg, *args)
+
+    def fatal(self, msg: object, *args: Any) -> None:
+        self.logger.fatal(msg, *args)
+
+    def elapsedSeconds(self) -> float:
+        return round(time.perf_counter() - self._bench_start, 3)
+
+    elapsed_seconds = elapsedSeconds
+
+    def spinner(self, text: str = "Working...") -> _SpinnerHandle:
+        return _SpinnerHandle(text, no_color=self.no_color)
+
+    def diffText(self, old_text: str, new_text: str) -> str:
+        old_lines = str(old_text).splitlines()
+        new_lines = str(new_text).splitlines()
+        diff_lines = list(difflib.unified_diff(old_lines, new_lines, fromfile="old", tofile="new", lineterm=""))
+        out: list[str] = []
+        for ln in diff_lines:
+            if self.no_color:
+                out.append(ln)
+            elif ln.startswith("+++") or ln.startswith("---"):
+                out.append(Ansi.bold(ln))
+            elif ln.startswith("@@"):
+                out.append(Ansi.cyan(ln))
+            elif ln.startswith("+"):
+                out.append(Ansi.green(ln))
+            elif ln.startswith("-"):
+                out.append(Ansi.red(ln))
+            else:
+                out.append(ln)
+        return "\n".join(out)
+
+    diff_text = diffText
+
+    def diff(self, old_text: str, new_text: str) -> None:
+        rendered = self.diffText(old_text, new_text)
+        if rendered:
+            self.println(rendered)
+
+    def renderMarkdown(self, markdown_text: str) -> str:
+        out: list[str] = []
+        for raw in str(markdown_text).splitlines():
+            line = raw
+            if line.startswith("### "):
+                out.append(self.bold(self.cyan(line[4:])))
+            elif line.startswith("## "):
+                out.append(self.bold(self.cyan(line[3:])))
+            elif line.startswith("# "):
+                out.append(self.bold(self.magenta(line[2:].upper())))
+            elif re.match(r"^\s*[-*]\s+", line):
+                item = re.sub(r"^\s*[-*]\s+", "", line)
+                out.append(f"  {self.cyan('•')} {self._format_md_inline(item)}")
+            elif line.startswith("> "):
+                out.append(f"{self.dim('│')} {self.italic(self._format_md_inline(line[2:]))}")
+            elif re.match(r"^-{3,}$", line.strip()):
+                out.append(self.dim("─" * 50))
+            else:
+                out.append(self._format_md_inline(line))
+        rendered = "\n".join(out)
+        self.println(rendered)
+        return rendered
+
+    render_markdown = renderMarkdown
+
+    def _format_md_inline(self, text: str) -> str:
+        if self.no_color:
+            return text
+        t = re.sub(r"`([^`]+)`", lambda m: Ansi.cyan(m.group(1)), text)
+        t = re.sub(r"\*\*([^*]+)\*\*", lambda m: Ansi.bold(m.group(1)), t)
+        return t
+
+    # Extended prompts (preserving `select() -> int` for existing cli_apps)
+    def selectChoice(self, title: str, options: Sequence[str], default_choice: int | str = 0) -> str:
+        return Prompts.select(title, options, default_choice)
+
+    select_choice = selectChoice
+
+    def promptPassword(self, message: str, mask_char: str = "*") -> str:
+        return Prompts.promptPassword(message, mask_char=mask_char)
+
+    prompt_password = promptPassword
+
+    def promptEmail(self, message: str, default_val: str = "") -> str:
+        return Prompts.promptEmail(message, default_val)
+
+    prompt_email = promptEmail
+
+    def promptUrl(self, message: str, default_val: str = "") -> str:
+        return Prompts.promptUrl(message, default_val)
+
+    prompt_url = promptUrl
+
+    def promptNumber(
+        self,
+        message: str,
+        min_val: float | None = None,
+        max_val: float | None = None,
+        default_val: float | None = None,
+    ) -> float:
+        return Prompts.promptNumber(message, min_val=min_val, max_val=max_val, default_val=default_val)
+
+    prompt_number = promptNumber
+
+    def multiSelect(
+        self,
+        message: str,
+        choices: Sequence[str],
+        defaults: Sequence[int | str] | None = None,
+    ) -> list[str]:
+        return Prompts.multiSelect(message, choices, defaults=defaults)
+
+    multi_select = multiSelect
+
+    def promptPath(self, message: str, mode: PathMode | str = PathMode.ANY, default_val: str = "") -> str:
+        return Prompts.promptPath(message, mode=mode, default_val=default_val)
+
+    prompt_path = promptPath
+
+    def form(self, title: str, fields: Sequence[FormField | dict[str, Any]]) -> dict[str, Any]:
+        return Prompts.form(title, fields)
+
+    def filePicker(
+        self,
+        message: str = "Select a file",
+        options: FilePickerOptions | dict[str, Any] | None = None,
+    ) -> str:
+        return Prompts.filePicker(message, options)
+
+    file_picker = filePicker
+
+    # State & ConfigStore
+    @property
+    def config(self) -> ConfigStore:
+        if self._config_store is None:
+            self._config_store = ConfigStore(self.app_name)
+        return self._config_store
+
+    def setState(self, key: str, value: Any) -> "SimpleCLI":
+        self._state[str(key)] = str(value)
+        return self
+
+    set_state = setState
+
+    def getState(self, key: str, default_val: str = "") -> str:
+        return self._state.get(str(key), default_val)
+
+    get_state = getState
+
+    def getAllState(self) -> dict[str, str]:
+        return dict(self._state)
+
+    get_all_state = getAllState
+
+    def getAppStateFile(self, filename: str = "state.json") -> str:
+        slug = re.sub(r"[^a-zA-Z0-9_-]", "_", self.app_name).lower()
+        xdg = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+        return str((Path(xdg) / slug / filename).resolve())
+
+    get_app_state_file = getAppStateFile
+
+    def saveState(self, file_path: str | None = None) -> str:
+        target = Path(Sys.expandTilde(file_path or self.getAppStateFile()))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(target.parent, 0o700)
+        except OSError:
+            pass
+        tmp = target.parent / f".{target.name}.{secrets.token_hex(6)}.tmp"
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(self._state, indent=2))
+            os.replace(tmp, target)
+            try:
+                os.chmod(target, 0o600)
+            except OSError:
+                pass
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        return str(target)
+
+    save_state = saveState
+
+    def loadState(self, file_path: str | None = None) -> dict[str, str]:
+        target = Path(Sys.expandTilde(file_path or self.getAppStateFile()))
+        if not target.exists():
+            return dict(self._state)
+        try:
+            parsed = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(parsed, dict):
+                self._state = {str(k): str(v) for k, v in parsed.items()}
+        except Exception:
+            pass
+        return dict(self._state)
+
+    load_state = loadState
+
+    # Redis & HTTP Client Integration
+    def redis(self, namespace: str | None = None, **opts: Any) -> NamespacedRedis:
+        ns = namespace or re.sub(r"[^a-zA-Z0-9_-]", "_", self.app_name).lower()
+        return NamespacedRedis(namespace=ns, **opts)
+
+    def api(self, base_url_or_options: str | dict[str, Any] = "", **kwargs: Any) -> BackendClient:
+        if not base_url_or_options and not kwargs and self._default_api_client is not None:
+            return self._default_api_client
+        cli = createApiClient(base_url_or_options, **kwargs)
+        if self._default_api_client is None:
+            self._default_api_client = cli
+        return cli
+
+    client = api
+
+    def httpGet(self, url: str, **opts: Any) -> Any:
+        return self.api().get(url, **opts)
+
+    http_get = httpGet
+
+    def httpPost(self, url: str, body: Any = None, **opts: Any) -> Any:
+        return self.api().post(url, body=body, **opts)
+
+    http_post = httpPost
+
+    def httpRequest(self, method: str, url: str, **opts: Any) -> Any:
+        return self.api().request(method, url, **opts)
+
+    http_request = httpRequest
+
+    def httpGetJson(self, url: str, **opts: Any) -> Any:
+        return self.api().getJson(url, **opts)
+
+    http_get_json = httpGetJson
+
+    def httpPostJson(self, url: str, body: Any = None, **opts: Any) -> Any:
+        return self.api().postJson(url, body=body, **opts)
+
+    http_post_json = httpPostJson
+
+    def httpPutJson(self, url: str, body: Any = None, **opts: Any) -> Any:
+        return self.api().putJson(url, body=body, **opts)
+
+    http_put_json = httpPutJson
+
+    def httpPatchJson(self, url: str, body: Any = None, **opts: Any) -> Any:
+        return self.api().patchJson(url, body=body, **opts)
+
+    http_patch_json = httpPatchJson
+
+    def httpDeleteJson(self, url: str, body: Any = None, **opts: Any) -> Any:
+        return self.api().deleteJson(url, body=body, **opts)
+
+    http_delete_json = httpDeleteJson
+
+    def downloadFile(self, url: str, dest_path: str, **opts: Any) -> str:
+        return self.api().download(url, dest_path, **opts)
+
+    download_file = downloadFile
+
+    # Sys Convenience Delegates
+    def which(self, bin_name: str) -> str | None:
+        return Sys.which(bin_name)
+
+    def hasBinary(self, bin_name: str) -> bool:
+        return Sys.hasBinary(bin_name)
+
+    has_binary = hasBinary
+
+    def sleep(self, ms: float) -> None:
+        Sys.sleep(ms)
+
+    def readFile(self, file_path: str) -> str:
+        return Sys.readText(file_path)
+
+    read_file = readFile
+    readFileSync = readFile
+    read_file_sync = readFile
+
+    def readJson(self, file_path: str, fallback: Any = None) -> Any:
+        return Sys.readJson(file_path, fallback=fallback)
+
+    read_json = readJson
+
+    def writeFile(self, file_path: str, data: str | bytes | bytearray) -> str:
+        return Sys.write(file_path, data)
+
+    write_file = writeFile
+
+    def writeJson(self, file_path: str, data: Any, indent: int = 2) -> str:
+        return Sys.writeJson(file_path, data, indent=indent)
+
+    write_json = writeJson
+
+    def measure(self, fn: Callable[[], Any]) -> Any:
+        return Sys.measure(fn)
+
+    def measureAsync(self, fn: Callable[[], Any]) -> Any:
+        return Sys.measureAsync(fn)
+
+    measure_async = measureAsync
+
+    def serveStatic(self, directory: str, port: int = 0, hostname: str = "127.0.0.1") -> Any:
+        return Sys.serveStatic(directory, port=port, hostname=hostname)
+
+    serve_static = serveStatic
+
+    def serveJson(self, routes_or_handler: Any, port: int = 0, hostname: str = "127.0.0.1") -> Any:
+        return Sys.serveJson(routes_or_handler, port=port, hostname=hostname)
+
+    serve_json = serveJson
+
+    def waitForPort(self, host: str, port: int, timeout_ms: float = 10_000.0, interval_ms: float = 150.0) -> bool:
+        return Sys.waitForPort(host, port, timeout_ms=timeout_ms, interval_ms=interval_ms)
+
+    wait_for_port = waitForPort
+
+    def waitForHttp(self, url: str, timeout_ms: float = 10_000.0, interval_ms: float = 200.0) -> bool:
+        return Sys.waitForHttp(url, timeout_ms=timeout_ms, interval_ms=interval_ms)
+
+    wait_for_http = waitForHttp
+
+    # Shell Completions, Docs, Man Pages & Pure-Stdlib zipapp Bundling
+    def generateCompletions(self, shell: str = "zsh") -> str:
+        sh = str(shell or "zsh").strip().lower()
+        cmd = re.sub(r"[^a-zA-Z0-9_-]", "_", self.app_name)
+        flags = list(self._flags_def.values())
+        subs = list(self._subcommands.items())
+
+        if sh == "bash":
+            flag_words = " ".join(f"--{f.name}" for f in flags) + " --help --version --completion"
+            sub_words = " ".join(name for name, _ in subs)
+            return (
+                f"_{cmd}_completions() {{\n"
+                f"  local cur=\"${{COMP_WORDS[COMP_CWORD]}}\"\n"
+                f"  if [[ \"$cur\" == -* ]]; then\n"
+                f"    COMPREPLY=( $(compgen -W \"{flag_words}\" -- \"$cur\") )\n"
+                f"  else\n"
+                f"    COMPREPLY=( $(compgen -W \"{sub_words} completion\" -- \"$cur\") )\n"
+                f"  fi\n"
+                f"}}\n"
+                f"complete -F _{cmd}_completions {self.app_name}\n"
+            )
+        if sh == "fish":
+            lines = [f"# fish completions for {self.app_name}"]
+            for name, sub in subs:
+                desc = (sub.description or name).replace("'", "\\'")
+                lines.append(f"complete -c {self.app_name} -f -n '__fish_use_subcommand' -a '{name}' -d '{desc}'")
+            lines.append(f"complete -c {self.app_name} -f -n '__fish_use_subcommand' -a 'completion' -d 'Generate shell completions'")
+            for f in flags:
+                desc = (f.desc or f.name).replace("'", "\\'")
+                short_opt = f" -s {f.short}" if f.short else ""
+                lines.append(f"complete -c {self.app_name}{short_opt} -l {f.name} -d '{desc}'")
+            lines.append(f"complete -c {self.app_name} -s h -l help -d 'Show help'")
+            lines.append(f"complete -c {self.app_name} -s V -l version -d 'Show version'")
+            return "\n".join(lines) + "\n"
+
+        # zsh (default)
+        spec_lines: list[str] = []
+        for f in flags:
+            desc = (f.desc or f.name).replace("'", "")
+            if f.short:
+                spec_lines.append(f"    '(-{f.short} --{f.name})'{{-{f.short},--{f.name}}}'[{desc}]'")
+            else:
+                spec_lines.append(f"    '--{f.name}[{desc}]'")
+        spec_lines.append("    '(-h --help)'{-h,--help}'[Show help]'")
+        spec_lines.append("    '(-V --version)'{-V,--version}'[Show version]'")
+        sub_lines = [f"    '{name}:{(sub.description or name).replace(chr(39), '')}'" for name, sub in subs]
+        sub_lines.append("    'completion:Generate shell completions'")
+        return (
+            f"#compdef {self.app_name}\n"
+            f"_{cmd}() {{\n"
+            f"  local -a commands\n"
+            f"  commands=(\n" + "\n".join(sub_lines) + "\n  )\n"
+            f"  _arguments -C \\\n" + " \\\n".join(spec_lines) + " \\\n"
+            f"    '1: :->command' '*::arg:->args'\n"
+            f"  if [[ $state == command ]]; then\n"
+            f"    _describe 'command' commands\n"
+            f"  fi\n"
+            f"}}\n"
+            f"_{cmd} \"$@\"\n"
+        )
+
+    generate_completions = generateCompletions
+
+    def generateMarkdownDocs(self) -> str:
+        lines = [f"# {self.app_name}", "", f"**Version:** {self.version}", ""]
+        if self.description:
+            lines.extend([self.description, ""])
+        if self.author:
+            lines.extend([f"**Author:** {self.author}", ""])
+        lines.extend(["## Usage", "", "```bash", f"{self.app_name} [options] [command]", "```", ""])
+        if self._flags_def:
+            lines.extend(["## Options", "", "| Flag | Type | Default | Description |", "| :--- | :--- | :--- | :--- |"])
+            for f in self._flags_def.values():
+                alias = f"`-{f.short}`, " if f.short else ""
+                lines.append(f"| {alias}`--{f.name}` | `{f.kind}` | `{f.default_val}` | {f.desc} |")
+            lines.append("")
+        if self._subcommands:
+            lines.extend(["## Commands", ""])
+            for name, sub in self._subcommands.items():
+                lines.append(f"### `{name}`")
+                if sub.description:
+                    lines.extend(["", sub.description])
+                if sub._flags_def:
+                    lines.extend(["", "| Flag | Type | Default | Description |", "| :--- | :--- | :--- | :--- |"])
+                    for f in sub._flags_def.values():
+                        alias = f"`-{f.short}`, " if f.short else ""
+                        lines.append(f"| {alias}`--{f.name}` | `{f.kind}` | `{f.default_val}` | {f.desc} |")
+                lines.append("")
+        return "\n".join(lines).rstrip() + "\n"
+
+    generate_markdown_docs = generateMarkdownDocs
+
+    def generateManPage(self) -> str:
+        upper = self.app_name.upper().replace('"', "")
+        lines = [
+            f'.TH "{upper}" "1" "" "{self.app_name} {self.version}" "User Commands"',
+            ".SH NAME",
+            f"{self.app_name} \\- {self.description or 'SimpleCLI application'}",
+            ".SH SYNOPSIS",
+            ".B " + self.app_name,
+            "[OPTIONS] [COMMAND]",
+        ]
+        if self.description:
+            lines.extend([".SH DESCRIPTION", self.description])
+        if self._flags_def:
+            lines.append(".SH OPTIONS")
+            for f in self._flags_def.values():
+                flag_lbl = f"\\-{f.short}, \\-\\-{f.name}" if f.short else f"\\-\\-{f.name}"
+                lines.extend([".TP", f".B {flag_lbl}", f"{f.desc} (type: {f.kind}, default: {f.default_val})"])
+        if self._subcommands:
+            lines.append(".SH COMMANDS")
+            for name, sub in self._subcommands.items():
+                lines.extend([".TP", f".B {name}", sub.description or name])
+        return "\n".join(lines) + "\n"
+
+    generate_man_page = generateManPage
+
+    @staticmethod
+    def compileBinary(
+        entry_path: str,
+        output_path: str,
+        *,
+        interpreter: str = "/usr/bin/env python3",
+        compressed: bool = True,
+        main_entry: str | None = None,
+    ) -> str:
+        """Pure-stdlib executable packager using `zipapp` for directories or shebang copy for single `.py` files."""
+        src = Path(Sys.expandTilde(entry_path))
+        dest = Path(Sys.expandTilde(output_path))
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if src.is_dir():
+            zipapp.create_archive(
+                src,
+                target=dest,
+                interpreter=interpreter,
+                main=main_entry,
+                compressed=compressed,
+            )
+        else:
+            body = src.read_text(encoding="utf-8")
+            if not body.startswith("#!"):
+                body = f"#!{interpreter}\n{body}"
+            dest.write_text(body, encoding="utf-8")
+        try:
+            os.chmod(dest, 0o755)
+        except OSError:
+            pass
+        return str(dest)
+
+    compile_binary = compileBinary
+    bundleZipApp = compileBinary
+    bundle_zip_app = compileBinary

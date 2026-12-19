@@ -2,16 +2,32 @@
 
 from __future__ import annotations
 
+import asyncio
 import concurrent.futures
+import gzip as _gzip
+import hashlib
+import http.server
+import inspect
+import json
+import mimetypes
 import os
 import platform
 import re
+import secrets
 import shutil
+import signal
 import socket
 import subprocess
+import tempfile
+import threading
 import time
+import urllib.parse
+import urllib.request
+import zlib
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Sequence
+
+from .types import ExecResult
 
 
 class _AttrDict(dict):
@@ -30,13 +46,127 @@ class _AttrDict(dict):
 _BOOT_MONOTONIC_FALLBACK = time.time()
 
 
-class Sys:
-    """Cross-platform OS, hardware, network, and process helper class."""
+class _SysMeta(type):
+    def __getattr__(cls, name: str) -> Any:
+        parts = name.split("_")
+        camel = parts[0] + "".join(p.capitalize() for p in parts[1:])
+        if camel != name and camel in cls.__dict__:
+            return getattr(cls, camel)
+        raise AttributeError(f"{cls.__name__!r} has no attribute {name!r}")
+
+
+class SimpleServerRequest:
+    """Request wrapper passed to `Sys.serveJson` / `Sys.serve` handlers."""
+
+    def __init__(
+        self,
+        method: str,
+        path: str,
+        url: str,
+        headers: dict[str, str],
+        query: dict[str, str],
+        body: bytes,
+    ) -> None:
+        self.method = method
+        self.path = path
+        self.url = url
+        self.headers = headers
+        self.query = query
+        self.body = body
+
+    def text(self) -> str:
+        return self.body.decode("utf-8", errors="replace")
+
+    def json(self) -> Any:
+        return json.loads(self.text()) if self.body else None
+
+
+class _SimpleHttpServerHandle:
+    """Handle for a daemon-threaded `ThreadingHTTPServer` returned by `Sys.serve*`."""
+
+    def __init__(self, httpd: http.server.ThreadingHTTPServer, hostname: str) -> None:
+        self._httpd = httpd
+        self.hostname = hostname
+        self.port = int(httpd.server_address[1])
+        self.url = f"http://{hostname}:{self.port}"
+        self._thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        try:
+            self._httpd.shutdown()
+            self._httpd.server_close()
+        except Exception:
+            pass
+
+    close = stop
+
+    def __enter__(self) -> "_SimpleHttpServerHandle":
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.stop()
+
+
+def _parse_semver(v: str) -> tuple[int, int, int, str]:
+    clean = str(v or "").strip().lstrip("vV")
+    base = clean.split("+", 1)[0]
+    if "-" in base:
+        core, pre = base.split("-", 1)
+    else:
+        core, pre = base, ""
+    nums = (core.split(".") + ["0", "0", "0"])[:3]
+    try:
+        return int(nums[0]), int(nums[1]), int(nums[2]), pre
+    except ValueError:
+        return 0, 0, 0, pre
+
+
+def _match_route_pattern(pattern: str, req_path: str) -> dict[str, str] | None:
+    if pattern == "*":
+        return {}
+    p_parts = [x for x in pattern.strip("/").split("/") if x]
+    r_parts = [x for x in req_path.strip("/").split("/") if x]
+    if len(p_parts) != len(r_parts):
+        return None
+    params: dict[str, str] = {}
+    for pp, rp in zip(p_parts, r_parts):
+        if pp.startswith(":"):
+            params[pp[1:]] = urllib.parse.unquote(rp)
+        elif pp != rp:
+            return None
+    return params
+
+
+def _invoke_route_handler(fn: Callable[..., Any], req: SimpleServerRequest, params: dict[str, str]) -> Any:
+    try:
+        sig = inspect.signature(fn)
+        n = len([
+            p for p in sig.parameters.values()
+            if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        ])
+        has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values())
+    except (ValueError, TypeError):
+        n, has_varargs = 2, False
+    if has_varargs or n >= 2:
+        res = fn(req, params)
+    elif n == 1:
+        res = fn(req)
+    else:
+        res = fn()
+    if inspect.isawaitable(res):
+        res = asyncio.run(res)
+    return res
+
+
+class Sys(metaclass=_SysMeta):
+    """Cross-platform OS, hardware, network, server, and process helper class."""
 
     _mem_cache: tuple[float, _AttrDict] | None = None
 
     @staticmethod
-    def exec(command: str, cwd: str | None = None, timeout: float | None = 30.0) -> tuple[str, int]:
+    def exec(command: str, cwd: str | None = None, timeout: float | None = 30.0) -> ExecResult:
+        t0 = time.perf_counter()
         try:
             res = subprocess.run(
                 command,
@@ -46,23 +176,103 @@ class Sys:
                 text=True,
                 timeout=timeout,
             )
-            out = (res.stdout or "").strip() or (res.stderr or "").strip()
-            return out, int(res.returncode)
-        except subprocess.TimeoutExpired:
-            return f"Command timed out after {timeout}s", 124
+            dur = round((time.perf_counter() - t0) * 1000.0, 2)
+            stdout_s = (res.stdout or "").strip()
+            stderr_s = (res.stderr or "").strip()
+            out = stdout_s or stderr_s
+            return ExecResult(
+                output=out,
+                exit_code=int(res.returncode),
+                stdout=res.stdout or "",
+                stderr=res.stderr or "",
+                duration_ms=dur,
+                timed_out=False,
+                attempts=1,
+            )
+        except subprocess.TimeoutExpired as exc:
+            dur = round((time.perf_counter() - t0) * 1000.0, 2)
+            return ExecResult(
+                output=f"Command timed out after {timeout}s",
+                exit_code=124,
+                stdout=(exc.stdout or "") if isinstance(exc.stdout, str) else "",
+                stderr=(exc.stderr or "") if isinstance(exc.stderr, str) else "",
+                duration_ms=dur,
+                timed_out=True,
+                attempts=1,
+            )
         except Exception as exc:
-            return str(exc), 1
+            dur = round((time.perf_counter() - t0) * 1000.0, 2)
+            return ExecResult(output=str(exc), exit_code=1, stdout="", stderr=str(exc), duration_ms=dur)
 
     @staticmethod
     def execOr(command: str, fallback: str = "", cwd: str | None = None) -> str:
-        out, code = Sys.exec(command, cwd=cwd)
-        return out if code == 0 and out else fallback
+        res = Sys.exec(command, cwd=cwd)
+        return res.output if res.exit_code == 0 and res.output else fallback
 
     exec_or = execOr
 
     @staticmethod
+    def execBg(command: str, cwd: str | None = None) -> subprocess.Popen[Any]:
+        return subprocess.Popen(
+            command,
+            shell=True,
+            cwd=cwd or os.getcwd(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    @staticmethod
+    def execInDir(dir_path: str, command: str, timeout: float | None = 30.0) -> ExecResult:
+        return Sys.exec(command, cwd=Sys.expandTilde(dir_path), timeout=timeout)
+
+    @staticmethod
+    def execTimeout(command: str, timeout_ms: float = 5000.0, cwd: str | None = None) -> ExecResult:
+        return Sys.exec(command, cwd=cwd, timeout=max(0.05, float(timeout_ms) / 1000.0))
+
+    @staticmethod
+    def execRetry(
+        command: str,
+        retries: int = 3,
+        delay_ms: float = 250.0,
+        cwd: str | None = None,
+    ) -> ExecResult:
+        attempts = max(1, int(retries))
+        last: ExecResult | None = None
+        for idx in range(1, attempts + 1):
+            res = Sys.exec(command, cwd=cwd)
+            res.attempts = idx
+            last = res
+            if res.exit_code == 0:
+                return res
+            if idx < attempts:
+                time.sleep(max(0.01, float(delay_ms) / 1000.0))
+        return last or ExecResult(output="", exit_code=1, attempts=attempts)
+
+    @staticmethod
+    def execParallel(commands: Sequence[str], max_workers: int = 4, cwd: str | None = None) -> list[ExecResult]:
+        if not commands:
+            return []
+        workers = max(1, min(int(max_workers), len(commands)))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(lambda c: Sys.exec(c, cwd=cwd), commands))
+
+    @staticmethod
+    def killProcess(pid: int, sig: int = signal.SIGTERM) -> bool:
+        try:
+            os.kill(int(pid), sig)
+            return True
+        except OSError:
+            return False
+
+    @staticmethod
     def which(binary: str) -> str | None:
         return shutil.which(binary)
+
+    @staticmethod
+    def hasBinary(binary: str) -> bool:
+        return shutil.which(binary) is not None
 
     @staticmethod
     def expandTilde(file_path: str) -> str:
@@ -559,6 +769,477 @@ class Sys:
                 )
             except Exception:
                 pass
+
+    # ------------------------------------------------------------------
+    # Memory, Power, OS, Filesystem & Env Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def ramTotal() -> int:
+        return int(Sys.memoryInfo().get("total", 0))
+
+    @staticmethod
+    def ramFree() -> int:
+        return int(Sys.memoryInfo().get("free", 0))
+
+    @staticmethod
+    def ramUsed() -> int:
+        return int(Sys.memoryInfo().get("used", 0))
+
+    @staticmethod
+    def ramPercent() -> float:
+        return float(Sys.memoryInfo().get("percent", 0.0))
+
+    @staticmethod
+    def osTmpdir() -> str:
+        return tempfile.gettempdir()
+
+    @staticmethod
+    def isCharging() -> bool:
+        if Sys.osPlatform() == "darwin":
+            out = Sys.execOr("pmset -g batt", "")
+            return "AC Power" in out or "charging" in out.lower()
+        return True
+
+    @staticmethod
+    def pythonVersion() -> str:
+        return platform.python_version()
+
+    @staticmethod
+    def tempFile(prefix: str = "scli_", suffix: str = ".tmp") -> str:
+        fd, path = tempfile.mkstemp(prefix=prefix, suffix=suffix)
+        os.close(fd)
+        return path
+
+    @staticmethod
+    def tempDir(prefix: str = "scli_") -> str:
+        return tempfile.mkdtemp(prefix=prefix)
+
+    @staticmethod
+    def touch(file_path: str) -> str:
+        p = Path(Sys.expandTilde(file_path))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.touch(exist_ok=True)
+        return str(p)
+
+    @staticmethod
+    def chmod(file_path: str, mode: int | str) -> None:
+        m = int(mode, 8) if isinstance(mode, str) else int(mode)
+        os.chmod(Sys.expandTilde(file_path), m)
+
+    @staticmethod
+    def readText(file_path: str) -> str:
+        return Path(Sys.expandTilde(file_path)).read_text(encoding="utf-8")
+
+    readTextSync = readText
+
+    @staticmethod
+    def readBytes(file_path: str) -> bytes:
+        return Path(Sys.expandTilde(file_path)).read_bytes()
+
+    @staticmethod
+    def readJson(file_path: str, fallback: Any = None) -> Any:
+        p = Path(Sys.expandTilde(file_path))
+        if not p.exists():
+            return fallback
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            if fallback is not None:
+                return fallback
+            raise
+
+    readJsonSync = readJson
+
+    @staticmethod
+    def write(file_path: str, data: str | bytes | bytearray) -> str:
+        p = Path(Sys.expandTilde(file_path))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.parent / f".{p.name}.{secrets.token_hex(6)}.tmp"
+        try:
+            if isinstance(data, (bytes, bytearray)):
+                tmp.write_bytes(bytes(data))
+            else:
+                tmp.write_text(str(data), encoding="utf-8")
+            os.replace(tmp, p)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        return str(p)
+
+    writeSync = write
+
+    @staticmethod
+    def writeJson(file_path: str, data: Any, indent: int = 2) -> str:
+        return Sys.write(file_path, json.dumps(data, indent=indent, default=str))
+
+    @staticmethod
+    def append(file_path: str, data: str | bytes | bytearray) -> str:
+        p = Path(Sys.expandTilde(file_path))
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(data, (bytes, bytearray)):
+            with open(p, "ab") as fh:
+                fh.write(bytes(data))
+        else:
+            with open(p, "a", encoding="utf-8") as fh:
+                fh.write(str(data))
+        return str(p)
+
+    @staticmethod
+    def fileExists(file_path: str) -> bool:
+        return os.path.exists(Sys.expandTilde(file_path))
+
+    @staticmethod
+    def fileSize(file_path: str) -> int:
+        try:
+            return int(os.path.getsize(Sys.expandTilde(file_path)))
+        except OSError:
+            return 0
+
+    @staticmethod
+    def fileMime(file_path: str) -> str:
+        mime, _ = mimetypes.guess_type(str(file_path))
+        return mime or "application/octet-stream"
+
+    @staticmethod
+    def deleteFile(file_path: str) -> bool:
+        try:
+            os.unlink(Sys.expandTilde(file_path))
+            return True
+        except OSError:
+            return False
+
+    @staticmethod
+    def ensureDir(dir_path: str) -> str:
+        p = Path(Sys.expandTilde(dir_path))
+        p.mkdir(parents=True, exist_ok=True)
+        return str(p)
+
+    @staticmethod
+    def getEnv(key: str, default_val: str = "") -> str:
+        return os.environ.get(str(key), default_val)
+
+    @staticmethod
+    def setEnv(key: str, value: str) -> None:
+        os.environ[str(key)] = str(value)
+
+    @staticmethod
+    def requireEnv(key: str) -> str:
+        val = os.environ.get(str(key))
+        if val is None or val == "":
+            raise RuntimeError(f"Missing required environment variable: {key}")
+        return val
+
+    # ------------------------------------------------------------------
+    # Timing, Hashing, Compression & Semver
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def sleep(ms: float) -> None:
+        time.sleep(max(0.0, float(ms) / 1000.0))
+
+    @staticmethod
+    def nanoseconds() -> int:
+        return time.perf_counter_ns()
+
+    @staticmethod
+    def measure(fn: Callable[[], Any]) -> _AttrDict:
+        t0 = time.perf_counter_ns()
+        res = fn()
+        dur_ns = time.perf_counter_ns() - t0
+        return _AttrDict(result=res, durationMs=round(dur_ns / 1_000_000.0, 3), durationNs=dur_ns)
+
+    @staticmethod
+    def measureAsync(fn: Callable[[], Any]) -> _AttrDict:
+        t0 = time.perf_counter_ns()
+        res = fn()
+        if inspect.isawaitable(res):
+            res = asyncio.run(res)
+        dur_ns = time.perf_counter_ns() - t0
+        return _AttrDict(result=res, durationMs=round(dur_ns / 1_000_000.0, 3), durationNs=dur_ns)
+
+    @staticmethod
+    def fastHash(data: str | bytes | bytearray, seed: int = 0) -> str:
+        raw = bytes(data) if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+        person = str(int(seed)).encode("ascii")[:16]
+        return hashlib.blake2b(raw, digest_size=16, person=person).hexdigest()
+
+    @staticmethod
+    def crc32(data: str | bytes | bytearray) -> int:
+        raw = bytes(data) if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+        return zlib.crc32(raw) & 0xFFFFFFFF
+
+    @staticmethod
+    def adler32(data: str | bytes | bytearray) -> int:
+        raw = bytes(data) if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+        return zlib.adler32(raw) & 0xFFFFFFFF
+
+    @staticmethod
+    def gzip(data: str | bytes | bytearray) -> bytes:
+        raw = bytes(data) if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+        return _gzip.compress(raw)
+
+    @staticmethod
+    def gunzip(data: bytes | bytearray) -> bytes:
+        return _gzip.decompress(bytes(data))
+
+    @staticmethod
+    def deflate(data: str | bytes | bytearray) -> bytes:
+        raw = bytes(data) if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8")
+        return zlib.compress(raw)
+
+    @staticmethod
+    def inflate(data: bytes | bytearray) -> bytes:
+        return zlib.decompress(bytes(data))
+
+    @staticmethod
+    def semverCompare(v1: str, v2: str) -> int:
+        a = _parse_semver(v1)
+        b = _parse_semver(v2)
+        if a[:3] != b[:3]:
+            return -1 if a[:3] < b[:3] else 1
+        if a[3] == b[3]:
+            return 0
+        if not a[3]:
+            return 1
+        if not b[3]:
+            return -1
+        return -1 if a[3] < b[3] else 1
+
+    @staticmethod
+    def semverSatisfies(version: str, range_expr: str) -> bool:
+        expr = str(range_expr or "").strip()
+        if not expr or expr == "*":
+            return True
+        for part in expr.split():
+            p = part.strip()
+            if p.startswith("^"):
+                target = _parse_semver(p[1:])
+                cur = _parse_semver(version)
+                if cur[0] != target[0] or Sys.semverCompare(version, p[1:]) < 0:
+                    return False
+            elif p.startswith("~"):
+                target = _parse_semver(p[1:])
+                cur = _parse_semver(version)
+                if cur[:2] != target[:2] or Sys.semverCompare(version, p[1:]) < 0:
+                    return False
+            elif p.startswith(">="):
+                if Sys.semverCompare(version, p[2:]) < 0:
+                    return False
+            elif p.startswith("<="):
+                if Sys.semverCompare(version, p[2:]) > 0:
+                    return False
+            elif p.startswith(">"):
+                if Sys.semverCompare(version, p[1:]) <= 0:
+                    return False
+            elif p.startswith("<"):
+                if Sys.semverCompare(version, p[1:]) >= 0:
+                    return False
+            elif p.startswith("="):
+                if Sys.semverCompare(version, p[1:]) != 0:
+                    return False
+            else:
+                if Sys.semverCompare(version, p) != 0:
+                    return False
+        return True
+
+    # ------------------------------------------------------------------
+    # Network, Desktop & Stdlib HTTP Servers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def dnsLookup(hostname: str) -> list[str]:
+        try:
+            infos = socket.getaddrinfo(str(hostname).strip(), None)
+            seen: list[str] = []
+            for item in infos:
+                addr = str(item[4][0])
+                if addr not in seen:
+                    seen.append(addr)
+            return seen
+        except OSError:
+            return []
+
+    @staticmethod
+    def waitForPort(host: str, port: int, timeout_ms: float = 10_000.0, interval_ms: float = 150.0) -> bool:
+        deadline = time.monotonic() + max(0.05, float(timeout_ms) / 1000.0)
+        step = max(0.02, float(interval_ms) / 1000.0)
+        while time.monotonic() < deadline:
+            if Sys.checkPort(host, port, timeout_ms=min(500, int(timeout_ms))):
+                return True
+            time.sleep(step)
+        return False
+
+    @staticmethod
+    def waitForHttp(url: str, timeout_ms: float = 10_000.0, interval_ms: float = 200.0) -> bool:
+        parsed = urllib.parse.urlparse(str(url or "").strip())
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+            raise ValueError("Only http:// and https:// URLs are supported by waitForHttp")
+        deadline = time.monotonic() + max(0.05, float(timeout_ms) / 1000.0)
+        step = max(0.02, float(interval_ms) / 1000.0)
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(parsed.geturl(), timeout=2.0) as resp:
+                    if 200 <= resp.status < 400:
+                        return True
+            except Exception:
+                pass
+            time.sleep(step)
+        return False
+
+    @staticmethod
+    def beep() -> None:
+        print("\a", end="", flush=True)
+
+    @staticmethod
+    def clipboardCopy(text: str) -> bool:
+        try:
+            from ..system import copy_to_clipboard
+
+            return bool(copy_to_clipboard(str(text)))
+        except Exception:
+            return False
+
+    @staticmethod
+    def clipboardPaste() -> str:
+        try:
+            from ..system import read_clipboard_text
+
+            return str(read_clipboard_text() or "")
+        except Exception:
+            return ""
+
+    @staticmethod
+    def openUrl(url_or_path: str) -> bool:
+        try:
+            from ..system import open_external
+
+            return bool(open_external(str(url_or_path)))
+        except Exception:
+            return False
+
+    @staticmethod
+    def serve(
+        handler: Callable[[SimpleServerRequest], Any],
+        port: int = 0,
+        hostname: str = "127.0.0.1",
+    ) -> _SimpleHttpServerHandle:
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+            def _handle(self) -> None:
+                parsed = urllib.parse.urlparse(self.path)
+                length = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(length) if length > 0 else b""
+                hdrs = {k.lower(): v for k, v in self.headers.items()}
+                query = {k: v[-1] if v else "" for k, v in urllib.parse.parse_qs(parsed.query).items()}
+                req = SimpleServerRequest(
+                    method=self.command,
+                    path=parsed.path or "/",
+                    url=f"http://{hostname}:{self.server.server_address[1]}{self.path}",
+                    headers=hdrs,
+                    query=query,
+                    body=body,
+                )
+                try:
+                    out = handler(req)
+                    if inspect.isawaitable(out):
+                        out = asyncio.run(out)
+                except Exception as exc:
+                    data = json.dumps({"error": str(exc)}).encode("utf-8")
+                    self.send_response(500)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+
+                status = 200
+                extra_headers: dict[str, str] = {}
+                payload: Any = out
+                if isinstance(out, tuple):
+                    if len(out) >= 2:
+                        status, payload = int(out[0]), out[1]
+                    if len(out) >= 3 and isinstance(out[2], dict):
+                        extra_headers = {str(k): str(v) for k, v in out[2].items()}
+
+                if isinstance(payload, (bytes, bytearray)):
+                    raw = bytes(payload)
+                    ctype = extra_headers.pop("Content-Type", extra_headers.pop("content-type", "application/octet-stream"))
+                elif isinstance(payload, (dict, list)):
+                    raw = json.dumps(payload, default=str).encode("utf-8")
+                    ctype = extra_headers.pop("Content-Type", extra_headers.pop("content-type", "application/json"))
+                else:
+                    raw = str("" if payload is None else payload).encode("utf-8")
+                    ctype = extra_headers.pop("Content-Type", extra_headers.pop("content-type", "text/plain; charset=utf-8"))
+
+                self.send_response(status)
+                self.send_header("Content-Type", ctype)
+                for hk, hv in extra_headers.items():
+                    self.send_header(hk, hv)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(raw)
+
+            do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = do_OPTIONS = _handle
+
+        httpd = http.server.ThreadingHTTPServer((hostname, int(port)), _Handler)
+        return _SimpleHttpServerHandle(httpd, hostname)
+
+    @staticmethod
+    def serveStatic(directory: str, port: int = 0, hostname: str = "127.0.0.1") -> _SimpleHttpServerHandle:
+        root = Path(Sys.expandTilde(directory)).resolve()
+
+        def _handler(req: SimpleServerRequest):
+            rel = urllib.parse.unquote(req.path).lstrip("/")
+            if not rel:
+                rel = "index.html"
+            target = (root / rel).resolve()
+            try:
+                target.relative_to(root)
+            except ValueError:
+                return 403, {"error": "Forbidden"}, {}
+            if not target.is_file():
+                return 404, {"error": "Not found"}, {}
+            ctype, _ = mimetypes.guess_type(target.name)
+            return 200, target.read_bytes(), {"Content-Type": ctype or "application/octet-stream"}
+
+        return Sys.serve(_handler, port=port, hostname=hostname)
+
+    @staticmethod
+    def serveJson(
+        routes_or_handler: dict[str, Any] | Callable[..., Any],
+        port: int = 0,
+        hostname: str = "127.0.0.1",
+    ) -> _SimpleHttpServerHandle:
+        if callable(routes_or_handler):
+            return Sys.serve(routes_or_handler, port=port, hostname=hostname)
+
+        routes = dict(routes_or_handler)
+
+        def _handler(req: SimpleServerRequest):
+            for key, target in routes.items():
+                parts = str(key).strip().split(None, 1)
+                if len(parts) == 2 and parts[0].isupper():
+                    r_method, r_pat = parts[0], parts[1]
+                    if r_method != req.method:
+                        continue
+                else:
+                    r_pat = str(key).strip()
+                params = _match_route_pattern(r_pat, req.path)
+                if params is None:
+                    continue
+                if callable(target):
+                    return _invoke_route_handler(target, req, params)
+                return 200, target
+            return 404, {"error": "Not found", "path": req.path}
+
+        return Sys.serve(_handler, port=port, hostname=hostname)
 
 
 sys = Sys

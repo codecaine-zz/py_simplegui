@@ -93,6 +93,7 @@ if __name__ == "__main__":
 | [🎨 Themes, System & Hosting](docs/THEMES_SYSTEM_AND_HOSTING.md) | 409 themes, OS utilities, `SCREENSHOT_MODE=1`, HTTP/SSE hosting, Visual Designer & CLI |
 | [🔄 Bun → Python Parity Guide](docs/BUN_TO_PYTHON_PARITY.md) | Migrating from `bun_rad_studio` SimpleGUI + full parity breakdown |
 | [💡 Cheat Sheet & Cookbook](docs/CHEATSHEET_AND_COOKBOOK.md) | 20 "How Do I...?" recipes, troubleshooting & complete Studio template |
+| [⌨️ SimpleCLI (100% Stdlib)](docs/SIMPLECLI.md) | Full Bun `simplecli` port using only Python built-ins (`simple_cli` / `py_simplegui.simplecli`) |
 | [📘 Single-Page API Reference](docs/API.md) | Condensed quick-reference index |
 
 ## 🛠️ CLI Commands
