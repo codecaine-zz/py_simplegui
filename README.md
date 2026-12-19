@@ -15,10 +15,12 @@
 
 | Studio / Demo | Preview |
 | :--- | :--- |
-| **Visual RAD Form Designer Studio** (`python3 -m py_simplegui designer`) | ![Visual RAD Form Designer Studio](screenshots/rad_designer.png) |
-| **Enterprise & Pack Components Showcase** (`python3 demos/06_enterprise_parity_showcase.py`) | ![Enterprise & Pack Components Showcase](screenshots/enterprise_parity_showcase.png) |
-| **All Controls & Layout Containers Showcase** (`python3 demos/02_all_controls_showcase.py`) | ![All Controls & Layout Containers Showcase](screenshots/controls_showcase.png) |
-| **Analytics Charts, Gauges & AI Chat Studio** (`python3 demos/04_analytics_and_ai_studio.py`) | ![Analytics Charts, Gauges & AI Chat Studio](screenshots/analytics_ai_studio.png) |
+| **Demo 01: Fluent Form & Account Setup** (`python3 demos/01_fluent_form_demo.py`) | ![Fluent Form & Account Setup](screenshots/fluent_form_demo.png) |
+| **Demo 02: All Controls & Layout Containers Showcase** (`python3 demos/02_all_controls_showcase.py`) | ![All Controls & Layout Containers Showcase](screenshots/controls_showcase.png) |
+| **Demo 03: Ergonomics, Reactive State & Persistence** (`python3 demos/03_ergonomics_and_state_demo.py`) | ![Ergonomics, Reactive State & Persistence](screenshots/ergonomics_state_demo.png) |
+| **Demo 04: Analytics Charts, Gauges & AI Chat Studio** (`python3 demos/04_analytics_and_ai_studio.py`) | ![Analytics Charts, Gauges & AI Chat Studio](screenshots/analytics_ai_studio.png) |
+| **Demo 05: Visual RAD Form Designer Studio** (`python3 demos/05_rad_visual_designer.py`) | ![Visual RAD Form Designer Studio](screenshots/rad_designer.png) |
+| **Demo 06: Enterprise & Pack Components Showcase** (`python3 demos/06_enterprise_parity_showcase.py`) | ![Enterprise & Pack Components Showcase](screenshots/enterprise_parity_showcase.png) |
 | **Codecaine File Manager Studio** (`python3 applications/file_manager_studio.py`) | ![Codecaine File Manager Studio](screenshots/file_manager_studio.png) |
 
 ## 📦 Installation
