@@ -55,6 +55,8 @@ Built-in flags & commands work automatically:
 
 ## Runnable Example
 
+See also: [RAD Helper Stdlib & Bible (`rad` / `rad_stdlib`)](RAD_STDLIB_BIBLE.md) for all 59 zero-dependency RAD helper modules and the offline Python 3.15 Stdlib Bible index.
+
 ```bash
 python3 examples/hello_simplecli.py --help
 python3 examples/hello_simplecli.py demo --json

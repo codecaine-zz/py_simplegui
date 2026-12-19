@@ -182,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     app.addFlagBool("list", "l", False, "List all 44 utility modules by category")
     app.addFlagString("module", "m", "", "Run demonstration/test for a specific module")
     app.addFlagString("recipe", "r", "", "Print Python copy-paste recipe for a module")
+    app.addFlagString("bible", "b", "", "Search the embedded Python 3.15 Standard Library Bible catalog")
     app.addFlagBool("categories", "", False, "List all 6 module categories")
     app.addFlagBool("json", "", False, "Output module catalog in JSON format")
 
@@ -201,6 +202,22 @@ def main(argv: list[str] | None = None) -> int:
         print(colors.bold(colors.cyan("\nRAD Utility Categories:")))
         for c in categories:
             print(f" - {c}")
+        print()
+        return 0
+
+    bible_q = app.getFlagString("bible")
+    if bible_q:
+        from py_simplegui.rad import bible as rad_bible
+
+        hits = rad_bible.search(bible_q)
+        if not hits:
+            print(colors.yellow(f'No Python Stdlib Bible entries matched "{bible_q}".'))
+            return 0
+        print(colors.bold(colors.cyan(f"\nPython 3.15 Stdlib Bible matches for {bible_q!r} ({len(hits)}):")))
+        for h in hits:
+            avail = colors.green("✓") if h["available"] else colors.gray("·")
+            helper = colors.cyan(f"rad.{h['rad_helper']}")
+            print(f"  {avail} {colors.bold(h['name'].ljust(28))} [{helper}] {h['summary']}")
         print()
         return 0
 

@@ -31,6 +31,7 @@ Whether you are building your very first desktop window in Python or migrating a
 | **Coming from Bun / TypeScript SimpleGUI** | [🔄 Bun → Python Parity Guide](BUN_TO_PYTHON_PARITY.md) | Side-by-side translation table and honest matrix of Full / Alias / Helper-Only / Not-Yet-Ported features |
 | **Looking for a quick recipe or fix** | [💡 Cheat Sheet & Cookbook](CHEATSHEET_AND_COOKBOOK.md) | 20 "How Do I...?" recipes, troubleshooting common pitfalls, and a complete Studio template |
 | **Building headless CLIs & REST clients** | [⌨️ SimpleCLI (100% Stdlib)](SIMPLECLI.md) | Pure-Python port of Bun `simplecli` (`simple_cli` / `py_simplegui.simplecli`) with zero third-party deps |
+| **Using RAD helpers & Python Stdlib Bible** | [🧰 RAD Helper Stdlib & Bible](RAD_STDLIB_BIBLE.md) | 59 zero-dep RAD helper modules + offline index of 237 Python 3.15 stdlib modules (`rad` / `rad_stdlib`) |
 | **Looking up a signature fast** | [📘 Single-Page API Reference](API.md) | Condensed quick-reference index of windows, controls, state, dialogs, and Codecaine File Manager |
 
 ---

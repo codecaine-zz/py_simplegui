@@ -143,6 +143,7 @@ from .themes import (
     srgb_to_display_p3,
 )
 from . import filemanager
+from . import rad
 from . import simplecli
 from .window import SimpleWindow, should_persist_control
 
@@ -454,6 +455,7 @@ __all__ = [
     "pick_folder",
     "prevent_sleep",
     "psq",
+    "rad",
     "read_clipboard_image",
     "read_clipboard_text",
     "redact_system_info",

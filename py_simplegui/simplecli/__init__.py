@@ -176,6 +176,15 @@ __all__ = [
     "parseQueryString",
     "parse_link_next_header",
     "parse_query_string",
+    "rad",
     "stdlib",
     "sys",
 ]
+
+
+def __getattr__(name: str):
+    if name == "rad":
+        from ..rad import rad as _rad
+
+        return _rad
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

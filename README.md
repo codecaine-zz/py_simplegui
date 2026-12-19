@@ -94,6 +94,7 @@ if __name__ == "__main__":
 | [🔄 Bun → Python Parity Guide](docs/BUN_TO_PYTHON_PARITY.md) | Migrating from `bun_rad_studio` SimpleGUI + full parity breakdown |
 | [💡 Cheat Sheet & Cookbook](docs/CHEATSHEET_AND_COOKBOOK.md) | 20 "How Do I...?" recipes, troubleshooting & complete Studio template |
 | [⌨️ SimpleCLI (100% Stdlib)](docs/SIMPLECLI.md) | Full Bun `simplecli` port using only Python built-ins (`simple_cli` / `py_simplegui.simplecli`) |
+| [🧰 RAD Helper Stdlib & Bible](docs/RAD_STDLIB_BIBLE.md) | 59 zero-dep RAD helper modules + searchable 237-module Python 3.15 Stdlib Bible index (`rad` / `rad_stdlib`) |
 | [📘 Single-Page API Reference](docs/API.md) | Condensed quick-reference index |
 
 ## 🛠️ CLI Commands

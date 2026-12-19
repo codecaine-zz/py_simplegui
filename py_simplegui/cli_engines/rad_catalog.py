@@ -54,3 +54,20 @@ RAD_MODULES_CATALOG: list[dict[str, str]] = [
     {"name": "mockutils", "category": "Functions & Logic", "description": "Synthetic test data generator: mockUser, mockEmail, mockPhone, lorem", "superpower": "random"},
     {"name": "timeutils", "category": "Functions & Logic", "description": "Human relative time (2 hours ago), ISO formatting, Stopwatch", "superpower": "datetime & time"},
 ]
+
+PYTHON_STD_BIBLE_RAD_CATALOG: list[dict[str, str]] = [
+    {"name": "bible", "category": "Python Stdlib Bible", "description": "Offline searchable index of 237 Python 3.15 stdlib modules across 31 categories", "superpower": "importlib.util"},
+    {"name": "fsutils", "category": "Python Stdlib Bible", "description": "File/dir diffs, fnmatch filters, linecache, stat modes & TemporaryWorkspace", "superpower": "filecmp & tempfile"},
+    {"name": "persistutils", "category": "Python Stdlib Bible", "description": "Context-managed ShelfStore and marshal binary serialization", "superpower": "shelve & dbm"},
+    {"name": "formatutils", "category": "Python Stdlib Bible", "description": "INI configs, Apple XML/binary .plist, email builder/parser & mimetypes", "superpower": "configparser & plistlib"},
+    {"name": "binaryutils", "category": "Python Stdlib Bible", "description": "struct packing, typed array, bisect SortedList, binascii, quopri & pprint", "superpower": "struct & array"},
+    {"name": "decimalutils", "category": "Python Stdlib Bible", "description": "Exact Decimal money arithmetic, penny-exact split_amount, Fraction & cmath", "superpower": "decimal & fractions"},
+    {"name": "textutils", "category": "Python Stdlib Bible", "description": "Unicode normalization, accent stripping, difflib close matches & shlex", "superpower": "unicodedata & shlex"},
+    {"name": "xmlutils", "category": "Python Stdlib Bible", "description": "XXE-safe XML parsing, dict conversion, pretty-printing & saxutils escaping", "superpower": "xml.etree.ElementTree"},
+    {"name": "debugutils", "category": "Python Stdlib Bible", "description": "timeit benchmarking, tracemalloc memory tracing, dis, inspect & gc info", "superpower": "timeit & tracemalloc"},
+    {"name": "py315utils", "category": "Python Stdlib Bible", "description": "PEP 814 frozendict, PEP 661 sentinel, annotationlib, zstd & subinterpreters", "superpower": "Python 3.14/3.15"},
+    {"name": "audioutils", "category": "Python Stdlib Bible", "description": "PEP 594-safe 16-bit PCM WAV tone synthesis, RMS & volume scaling", "superpower": "wave & struct"},
+    {"name": "pkgutils", "category": "Python Stdlib Bible", "description": "zipapp archiving, venv creation, importlib.metadata & dynamic imports", "superpower": "zipapp & venv"},
+    {"name": "iputils", "category": "Python Stdlib Bible", "description": "CIDR ipaddress helpers, http.cookies, robotparser, mmap & TLS cert info", "superpower": "ipaddress & ssl"},
+    {"name": "datetimeutils", "category": "Python Stdlib Bible", "description": "IANA ZoneInfo timezone conversions, calendar grids & business days", "superpower": "zoneinfo & calendar"},
+]
