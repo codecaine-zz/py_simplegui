@@ -36,6 +36,45 @@ Whether you are building your very first desktop window in Python or migrating a
 
 ---
 
+## ⚡ 10-Second Copy-Paste Examples (Any Skill Level)
+
+**1. Desktop GUI in 7 lines (`py_simplegui`):**
+
+```python
+from py_simplegui import create_window
+
+win = create_window("Hello App", 600, 360, theme="apple_dark", auto_save_state=False)
+win.add_heading("Welcome!", "Your first Python desktop app")
+win.add_text_input("Ada").id("txt_name")
+win.add_button("Say Hi", lambda w: w.toast(f"Hello, {w.get_text('txt_name')}!", icon="success"))
+# Call win.run() to open the window
+```
+
+**2. Zero-Dependency CLI in 6 lines (`simple_cli`):**
+
+```python
+from simple_cli import new_app
+
+app = new_app("hello-cli", "1.0.0")
+app.command("hi", "Greet someone", lambda s: (
+    s.add_flag_string("name", "n", "World", "Name"),
+    s.action(lambda f, _a: print(f"Hello, {f['name']}!")),
+))
+app.run(["hi", "--name", "Ada"])
+```
+
+**3. Everyday RAD Helpers in 5 lines (`rad`):**
+
+```python
+import rad
+
+print(rad.strutils.slugify("Hello Python RAD!"))       # -> hello-python-rad
+print(rad.decimalutils.split_amount("100.00", 3))      # -> [Decimal('33.34'), Decimal('33.33'), Decimal('33.33')]
+print(rad.bible.search("sqlite")[0]["rad_helper"])     # -> sqliteutils
+```
+
+---
+
 ## 🚀 Included Examples & Interactive Demos
 
 Try the runnable examples right from your repository root:

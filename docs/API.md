@@ -54,6 +54,15 @@ with win.tabs():
 
 Every `win.add_*` returns a `SimpleControlRef`:
 
+```python
+from py_simplegui import create_window
+
+win = create_window("Fluent Example", 640, 360, auto_save_state=False)
+win.add_text_input("Ada").id("txt_name").placeholder("Your name...").tooltip("Enter name")
+win.add_button("Greet", lambda w: w.toast(f"Hi {w.get_text('txt_name')}!", icon="success")) \
+    .bg("#2563eb").color("#ffffff").bold().radius(8)
+```
+
 - **Identity & Layout:** `.id(str)`, `.control_id`, `.at(x, y)` / `.pos(x, y)`, `.size(w, h)`, `.width(w)`, `.height(h)`, `.expand_fill(bool)`, `.dock(side)`
 - **Styling:** `.bg(color)` / `.background_color(color)`, `.color(color)` / `.font_color(color)`, `.font(size, color, weight)`, `.font_size(size)`, `.bold()`, `.italic()`, `.align()`, `.opacity()`, `.border()`, `.radius()`, `.shadow()`, `.style(**css_props)`
 - **State & UX:** `.tooltip(hint)`, `.placeholder(ph)`, `.enabled(flag)`, `.disabled(flag)`, `.enable()`, `.disable()`, `.visible(flag)`, `.show()`, `.hide()`, `.read_only(flag)`, `.focus()`, `.flash()`, `.highlight(ms)`
@@ -64,6 +73,19 @@ Both `snake_case` (`on_click`) and `camelCase` (`onClick`) are supported across 
 
 ## 4. State, Form Values & Persistence
 
+```python
+from py_simplegui import create_window
+
+win = create_window("State Demo", 640, 360, auto_save_state=False)
+win.add_text_input("Ada").id("txt_user").bind_state("username")
+win.add_label("lbl_preview", "Ready")
+
+# React whenever "username" changes
+win.on_state_change("username", lambda w, val: w.set_text("lbl_preview", f"Hello, {val}!"))
+win.set_state("username", "Grace")
+assert win.get_text("lbl_preview") == "Hello, Grace!"
+```
+
 - `win.get_form_values()`, `win.clear_form()`, `win.set_all(dict)`, `win.get_all(ids)`, `win.enable_controls(ids)` / `batch_enable_controls(ids)`, `win.disable_controls(ids)` / `batch_disable_controls(ids)`, `win.show_controls(ids)` / `batch_show_controls(ids)`, `win.hide_controls(ids)` / `batch_hide_controls(ids)`
 - `win.get_many_texts(names)`, `win.get_many_checked(names)`, `win.get_many_numbers(names)`, `win.get_many_enabled(names)`, `win.get_many_visibility(names)`, `win.reset_many(names)`
 - `win.get_value(id)`, `win.set_value(id, val)`, `win.get_text(id)`, `win.set_text(id, s)`, `win.set_html(id, html)`, `win.get_bool(id)`, `win.set_bool(id, b)`, `win.get_int(id)` / `get_value_int(id)`, `win.set_int(id, i)`, `win.get_float(id)`, `win.set_float(id, f)`, `win.increment(id, delta)` / `increment_value(id, delta)`, `win.toggle_checked(id)`
@@ -72,6 +94,16 @@ Both `snake_case` (`on_click`) and `camelCase` (`onClick`) are supported across 
 - `win.save_app_state()`, `win.load_app_state()`, `win.load_app_state_or()`, `win.save_app_form_state()`, `win.restore_app_form_state()`, `should_persist_control(spec)`
 
 ## 5. Dialogs, Toasts, Timers, File Pickers & DX Helpers
+
+```python
+from py_simplegui import create_window
+
+win = create_window("Dialogs & Enterprise UI", 720, 460, auto_save_state=False)
+win.drawer("Navigation", id="drw_nav", items=["Dashboard", "Settings"])
+win.add_button("Open Drawer", lambda w: w.open_drawer("drw_nav"))
+win.add_button("Save", lambda w: w.toast("Changes saved!", icon="success"))
+win.add_button("Confirm", lambda w: w.ask("Proceed?", callback=lambda ok: w.toast("Yes!" if ok else "Cancelled")))
+```
 
 - `win.success(title, msg)`, `win.info(title, msg)`, `win.warn(title, msg)` / `win.warning(...)`, `win.error(title, msg)`, `win.show_alert(msg, title)`
 - `win.ask(msg, title="Confirm", callback=None)` / `win.dialogs.question(...)` -> `bool`, `win.confirm_delete(what="this item", opts=None, callback=None)` -> `bool`, `win.prompt(msg, default="", title="Input", callback=None)` -> `str | None`
@@ -88,7 +120,25 @@ Both `snake_case` (`on_click`) and `camelCase` (`onClick`) are supported across 
 
 When `SCREENSHOT_MODE=1` (or `?demo=1` in hosted mode) is enabled, `home_dir()`, `temp_dir()`, `demo_workspace_dir()`, `get_env_info()`, `get_system_places()`, and `redact_system_info()` mask local user names, home directories, hostnames, IPs, MACs, and UUIDs with synthetic demo values.
 
+```python
+import os
+from py_simplegui import is_screenshot_mode, redact_system_info
+
+os.environ["SCREENSHOT_MODE"] = "1"
+print("Screenshot mode:", is_screenshot_mode())
+print("Redacted info:", redact_system_info({"hostname": "dev-mac", "ip": "192.168.1.10"}))
+```
+
 ## 7. Codecaine File Manager (`py_simplegui.filemanager`)
+
+```python
+from py_simplegui.filemanager import start_file_manager_server
+
+# Start an ephemeral local File Manager HTTP server on a free port
+srv = start_file_manager_server(port=0)
+print("File Manager listening at:", srv.url)
+srv.stop()
+```
 
 - `start_file_manager_server(port=0, host="127.0.0.1", context=None, start_path=None)` -> `FileManagerServer` (exposes `.url`, `.port`, `.token`, `.context`, `.stop()`).
 - `create_file_manager_studio(...)` -> native `pywebview` / `--browser` / `--server` launcher with persistent window bounds (`file_manager_window.json`).

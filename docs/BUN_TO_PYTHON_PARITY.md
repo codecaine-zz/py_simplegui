@@ -218,3 +218,34 @@ with win.card("Note Editor"):
 if __name__ == "__main__":
     win.run()
 ```
+
+---
+
+## 8. SimpleCLI & RAD Helper Stdlib Parity Example
+
+Both `simple_cli` (port of `bun_rad_studio/src/simplecli/`) and `rad` (all 45 Bun RAD utilities + 13 Python 3.15 Stdlib Bible helpers + offline `rad.bible`) run 100% on Python's built-in standard library:
+
+```python
+import rad
+from simple_cli import new_app, Stdlib
+
+# 1. Build a CLI with flags (just like Bun SimpleCLI)
+app = new_app("invoice-cli", "1.0.0")
+app.command(
+    "split",
+    "Split a bill evenly",
+    lambda sub: (
+        sub.add_flag_string("total", "t", "100.00", "Total amount"),
+        sub.add_flag_int("people", "p", 3, "Number of people"),
+        sub.action(
+            lambda flags, _args: print(
+                rad.decimalutils.split_amount(flags["total"], flags["people"])
+            )
+        ),
+    ),
+)
+
+app.run(["split", "--total", "100.00", "--people", "3"])
+print("UUID v7:", Stdlib.uuid_v7())
+print("Slug:   ", rad.strutils.slugify("Hello Bun -> Python!"))
+```

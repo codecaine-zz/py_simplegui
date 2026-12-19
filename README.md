@@ -82,6 +82,26 @@ if __name__ == "__main__":
     win.run()
 ```
 
+### Zero-Dependency CLI (`simple_cli`) & RAD Helper Stdlib (`rad`)
+
+```python
+import rad
+from simple_cli import new_app
+
+# Exact money math, text slugs & offline Python 3.15 Stdlib Bible
+print(rad.decimalutils.split_amount("100.00", 3))  # -> [Decimal('33.34'), Decimal('33.33'), Decimal('33.33')]
+print(rad.strutils.slugify("Hello Python RAD!"))   # -> hello-python-rad
+print(rad.bible.search("sqlite")[0]["rad_helper"]) # -> sqliteutils
+
+# Zero-dependency CLI app with flags & auto --help
+app = new_app("hello-cli", "1.0.0")
+app.command("hi", "Greet someone", lambda s: (
+    s.add_flag_string("name", "n", "World", "Who to greet"),
+    s.action(lambda f, _a: print(f"Hello, {f['name']}!")),
+))
+app.run(["hi", "--name", "Ada"])
+```
+
 ## 📚 Documentation
 
 | Guide | Who it's for |
